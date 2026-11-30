@@ -129,7 +129,47 @@ $sig = Get-AuthenticodeSignature $Installer
 Check "installer.signature" "INFO" "$($sig.Status) (an unsigned installer gets a SmartScreen warning when downloaded)"
 Check "installer.size_mb" "INFO" ("{0:N1} MB" -f ((Get-Item $Installer).Length / 1MB))
 
+# ── 0b. Setup steps a stranger takes, counted from installer.iss ───────────
+# setup.steps: user actions from running the downloaded installer to a first
+# useful answer, on the default (interactive) path. Wizard pages are read from
+# installer.iss so a page added or disabled there moves the number; a page the
+# .iss does not mention takes the Inno Setup 6 default (Welcome off, Select
+# Directory "auto" = shown on a first install, Ready and Finished shown).
+# Scorecard reads the leading number (target fn-cooper-setup-steps).
+function Count-SetupSteps([string]$iss, [string]$signatureStatus) {
+    $text = if (Test-Path $iss) { Get-Content $iss -Raw } else { "" }
+    function Directive([string]$name, [string]$default) {
+        $m = [regex]::Match($text, "(?im)^\s*$name\s*=\s*(\S+)")
+        if ($m.Success) { $m.Groups[1].Value.ToLower() } else { $default }
+    }
+    $steps = [System.Collections.Generic.List[string]]::new()
+    if ($signatureStatus -ne "Valid") { $steps.Add("SmartScreen: More info"); $steps.Add("SmartScreen: Run anyway") }
+    $steps.Add("run the installer")
+    if ((Directive "DisableWelcomePage" "yes") -eq "no") { $steps.Add("Welcome: Next") }
+    if ($text -match "(?im)^\s*LicenseFile\s*=") { $steps.Add("License: accept"); $steps.Add("License: Next") }
+    if ($text -match "(?im)^\s*InfoBeforeFile\s*=") { $steps.Add("Information: Next") }
+    if ((Directive "DisableDirPage" "auto") -ne "yes") { $steps.Add("Destination: Next") }
+    if ((Directive "DisableProgramGroupPage" "auto") -ne "yes") { $steps.Add("Start Menu folder: Next") }
+    if ($text -match "(?im)^\[Tasks\]") { $steps.Add("Tasks: Next") }
+    if ((Directive "DisableReadyPage" "no") -ne "yes") { $steps.Add("Ready: Install") }
+    if ((Directive "DisableFinishedPage" "no") -ne "yes") { $steps.Add("Finish (launches ContextPulse)") }
+    $steps.Add("welcome dialog: Get Started")
+    $steps.Add("ask Claude Code (auto-context and the MCP tools answer)")
+    return ,$steps
+}
+$issPath = Join-Path $PSScriptRoot "..\installer.iss"
+$setupSteps = Count-SetupSteps $issPath "$($sig.Status)"
+if (Test-Path $issPath) {
+    Check "setup.steps" "INFO" ("{0} steps: {1}" -f $setupSteps.Count, ($setupSteps -join " > "))
+} else {
+    Check "setup.steps" "SKIP" "installer.iss not found at $issPath; steps not counted"
+}
+
 # ── 1. Silent install (default tasks: auto-start on) ───────────────────────
+# first_value.seconds runs from here to the first recall answer over MCP (step 3).
+# It includes this script's own waits (a 3 s screenshot pause) and the welcome
+# dialog's time on screen, which a person would spend reading it.
+$firstValueClock = [Diagnostics.Stopwatch]::StartNew()
 $sw = [Diagnostics.Stopwatch]::StartNew()
 $p = Start-Process -FilePath $Installer -PassThru -Wait -ArgumentList @(
     "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/LOG=`"$OutDir\install.log`"")
@@ -297,6 +337,31 @@ if ($ok) {
     $r = Mcp-Post '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' $auth2
     $names = [regex]::Matches("$($r.Content)", '"name"\s*:\s*"([^"]+)"') | ForEach-Object { $_.Groups[1].Value }
     Expect "mcp.tools_list" ($r.StatusCode -eq 200 -and $names.Count -gt 0) "$($names.Count) tools: $(($names | Select-Object -First 8) -join ', ')"
+    # First useful answer: the recall tool an agent calls for "what am I doing".
+    # Retried until it returns non-error text, so the clock stops at the first
+    # answer the installed build can actually give.
+    if ($names -contains "context_at") {
+        $call = '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"context_at","arguments":{"when":"now"}}}'
+        $answer = $null
+        $answerAt = Wait-Until {
+            $cr = Mcp-Post $call $auth2
+            $body = "$($cr.Content)"
+            if ($cr.StatusCode -eq 200 -and $body -match '"result"' -and $body -notmatch '"isError"\s*:\s*true' -and $body -match '"text"\s*:\s*"[^"]{20,}') {
+                $script:answer = $body; return $true
+            }
+            return $false
+        } 120 2000
+        if ($answerAt -ge 0) {
+            $secs = $firstValueClock.Elapsed.TotalSeconds
+            Check "first_value.seconds" "INFO" ("{0:F0} s from installer start to the first context_at answer (incl. install, welcome dialog, harness waits)" -f $secs)
+            $flatA = ($answer -replace "\s+", " ")
+            Check "first_value.answer" "INFO" $flatA.Substring(0, [Math]::Min(240, $flatA.Length))
+        } else {
+            Check "first_value.seconds" "FAIL" "context_at returned no usable answer within 120 s of tools/list"
+        }
+    } else {
+        Check "first_value.seconds" "FAIL" "context_at is not in tools/list, so no recall answer to time"
+    }
 }
 
 # ── 4. Data dirs from first run ────────────────────────────────────────────
