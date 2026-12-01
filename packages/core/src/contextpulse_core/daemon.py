@@ -1340,6 +1340,7 @@ def _acquire_single_instance_or_exit() -> object:
 
 
 AUTO_CONTEXT_MODULE = "contextpulse_core.auto_context"
+CONSOLIDATOR_MODULE = "contextpulse_core.probe_consolidator"
 TRANSCRIBE_FLAG = "--transcribe"  # contextpulse_voice.transcribe_cli.FLAG
 
 
@@ -1408,6 +1409,23 @@ def main() -> None:
         from contextpulse_core import auto_context
 
         sys.exit(auto_context.main(ac_argv))
+
+    # `-m contextpulse_core.probe_consolidator ...`: distil facts from the
+    # installed build. Any other `-m` is refused rather than falling through to
+    # start a daemon, which would never return to the caller.
+    mod_argv = sys.argv[1:]
+    if mod_argv and mod_argv[0] == "-m":
+        module = mod_argv[1] if len(mod_argv) > 1 else ""
+        if module == CONSOLIDATOR_MODULE:
+            from contextpulse_core import probe_consolidator
+
+            sys.exit(probe_consolidator.main(mod_argv[2:]))
+        print(
+            f"Unknown module for -m: {module or '(none)'}. Supported: "
+            f"{AUTO_CONTEXT_MODULE}, {CONSOLIDATOR_MODULE}",
+            file=sys.stderr,
+        )
+        sys.exit(2)
 
     # `--transcribe FILE`: check the voice model without a microphone. Matched
     # here, not by importing the voice package first, so a source install
