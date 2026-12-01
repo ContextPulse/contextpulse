@@ -21,7 +21,9 @@ from unittest.mock import patch
 import pytest
 from contextpulse_core import probe, transcripts
 
-_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "probe_consolidator.py"
+_SCRIPT = (
+    Path(__file__).resolve().parents[1] / "packages" / "core" / "src" / "contextpulse_core" / "probe_consolidator.py"
+)
 NOW = time.time()
 
 

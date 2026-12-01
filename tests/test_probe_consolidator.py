@@ -32,7 +32,9 @@ from unittest.mock import patch
 import pytest
 from contextpulse_core import probe
 
-_SCRIPT_PATH = Path(__file__).resolve().parents[1] / "scripts" / "probe_consolidator.py"
+_SCRIPT_PATH = (
+    Path(__file__).resolve().parents[1] / "packages" / "core" / "src" / "contextpulse_core" / "probe_consolidator.py"
+)
 
 
 def _load_consolidator():
