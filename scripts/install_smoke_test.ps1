@@ -148,6 +148,12 @@ $defaultHook = (Test-Path $claudeSettings) -and ((Get-Content $claudeSettings -R
 Expect "install.auto_context_on_by_default" $defaultHook $claudeSettings
 $exeSig = Get-AuthenticodeSignature $exe
 Check "install.exe_signature" "INFO" "$($exeSig.Status)"
+# The fact consolidator must ship in the installed CLI, or an installed build can
+# never write a distilled fact (cp-first-answer-has-no-facts). --help makes no
+# network call.
+$consOut = & $cli -m contextpulse_core.probe_consolidator --help 2>&1 | Out-String
+Expect "install.consolidator_packaged" (($LASTEXITCODE -eq 0) -and ($consOut -match "--hours")) `
+    ("exit $LASTEXITCODE; " + ($consOut.Trim() -split "`n" | Select-Object -First 1))
 $ver = (Get-Item $exe).VersionInfo
 Check "install.exe_version" "INFO" "$($ver.ProductVersion) / $($ver.FileVersion)"
 
