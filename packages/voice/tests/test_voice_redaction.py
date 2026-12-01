@@ -92,7 +92,7 @@ def _dictate_once(tmp_path, heard_text):
 
         with (
             patch("contextpulse_voice.voice_module.paste_text") as mock_paste,
-            patch("contextpulse_voice.voice_module.has_api_key", return_value=False),
+            patch("contextpulse_voice.voice_module.resolve_backend", return_value=None),
             patch("contextpulse_voice.voice_module.threading.Thread"),
         ):
             mock_paste.return_value = (time.time(), "abc123")

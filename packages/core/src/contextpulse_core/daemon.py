@@ -17,6 +17,7 @@ Production features:
 """
 
 import atexit
+import importlib
 import logging
 import os
 import subprocess
@@ -330,6 +331,17 @@ class ContextPulseDaemon:
         self._module_errors: dict[str, str] = {}
         self._restart_counts: dict[str, int] = {}  # watchdog restart tracking
         self._last_tray_notification: float = 0  # debounce tray notifications
+        # Notices raised before the tray icon is visible (the voice model
+        # download starts while the first-run dialog is still open), keyed so
+        # a later notice on the same subject replaces an obsolete one.
+        self._pending_notices: dict[str, tuple[str, str]] = {}
+        self._notice_lock = threading.Lock()
+        # True while voice start is downloading the Whisper model; the tray
+        # tooltip says so instead of voice=OFF.
+        self._voice_downloading = False
+        # Set by run() on a first run; _on_tray_ready opens the welcome dialog
+        # once the tray icon is visible (Windows), then clears it.
+        self._welcome_pending = False
 
         # Initialize modules
         self._sight_app = None
@@ -545,35 +557,60 @@ class ContextPulseDaemon:
                 logger.exception("Knowledge store close failed")
 
     def _start_voice_with_progress(self) -> None:
-        """Start Voice module with model download progress handling."""
-        try:
-            # Check if model needs downloading (frozen EXE only)
-            if getattr(sys, "frozen", False):
-                from contextpulse_voice.config import get_voice_config
-                cfg = get_voice_config()
-                model_size = cfg["whisper_model"]
-                from contextpulse_voice.model_manager import MODEL_DIR
-                model_dir = MODEL_DIR / f"faster-whisper-{model_size}"
-                if not (model_dir / "model.bin").exists():
-                    logger.info(
-                        "First run: downloading Whisper '%s' model — "
-                        "this may take a few minutes...", model_size
-                    )
-                    self._notify_tray(
-                        "Downloading voice model",
-                        f"Downloading Whisper {model_size} model for first-time setup. "
-                        "Voice dictation will be available shortly."
-                    )
+        """Start Voice module, telling the user about a first-time model download.
 
+        The dictation hotkey is not listened for until the model is loaded, and
+        a first download can take minutes, so without a notice the first
+        dictation looks dead. The notice is keyed so it waits for the tray
+        icon if voice starts before it (the first-run dialog is still open).
+        """
+        downloading = False
+        try:
+            downloading = _voice_model_needs_download()
+        except Exception:
+            logger.warning("Could not tell whether the voice model is downloaded", exc_info=True)
+        if downloading:
+            logger.info("First run: downloading the Whisper model; this may take a few minutes")
+            self._voice_downloading = True
+            try:
+                self._update_tray()
+            except Exception:
+                logger.warning("Tray refresh before the model download failed", exc_info=True)
+            self._notify_tray(
+                "Downloading voice model",
+                "Voice dictation is downloading its speech model (one time). "
+                "A notice will say when dictation is ready.",
+                key="voice-model", force=True,
+            )
+        try:
             self._voice_module.start()
             logger.info("Voice module started (hotkey listener active)")
+            self._voice_downloading = False
+            if downloading:
+                self._notify_tray(
+                    "Voice dictation ready",
+                    "The speech model is downloaded. Hold the dictation hotkey to talk.",
+                    key="voice-model", force=True,
+                )
             # Refresh tray tooltip now that voice is alive — without this,
             # the tooltip shows "voice=OFF" until the watchdog cycle (15s).
             self._update_tray()
         except Exception as exc:
+            self._voice_downloading = False
             self._module_errors["voice"] = str(exc)
             self._log_crash("voice", exc)
             logger.exception("Voice module failed to start: %s", exc)
+            if downloading:
+                self._notify_tray(
+                    "Voice dictation unavailable",
+                    "Voice could not start. If the speech model did not finish "
+                    "downloading, check the internet connection and restart ContextPulse.",
+                    key="voice-model", force=True,
+                )
+            try:
+                self._update_tray()
+            except Exception:
+                logger.warning("Tray refresh after the voice failure failed", exc_info=True)
 
     def _stop_modules(self) -> None:
         """Stop all modules gracefully."""
@@ -785,17 +822,77 @@ class ContextPulseDaemon:
         except Exception:
             pass  # Don't crash the crash reporter
 
-    def _notify_tray(self, title: str, message: str):
-        """Show a tray notification (debounced to 1 per 30 seconds)."""
+    def _notify_tray(
+        self, title: str, message: str, *, key: str | None = None, force: bool = False,
+    ) -> None:
+        """Show a tray notification (debounced to 1 per 30 seconds unless *force*).
+
+        A notice with a *key* is never lost to timing: if the tray icon is not
+        visible yet (first run, while the welcome dialog is open), it is queued
+        and shown by _on_tray_ready. A later notice with the same key replaces
+        the queued one, so "Downloading" is not shown after "Ready".
+        """
+        tray = getattr(self, "tray", None)
+        if key is not None:
+            with self._notice_lock:
+                if not (tray and getattr(tray, "visible", False)):
+                    self._pending_notices[key] = (title, message)
+                    logger.info("Tray notice queued until the tray is visible: %s", title)
+                    return
+                self._pending_notices.pop(key, None)
         now = time.time()
-        if now - self._last_tray_notification < 30:
+        if not force and now - self._last_tray_notification < 30:
             return
         self._last_tray_notification = now
+        self._show_notice(tray, title, message)
+
+    @staticmethod
+    def _show_notice(tray, title: str, message: str) -> None:
+        if not tray:
+            return
         try:
-            if hasattr(self, "tray") and self.tray:
-                self.tray.notify(message, title)
+            tray.notify(message, title)
+            logger.info("Tray notice shown: %s", title)
         except Exception:
-            pass  # Tray notification is best-effort
+            logger.warning("Tray notice failed: %s", title, exc_info=True)
+
+    def _on_tray_ready(self, icon) -> None:
+        """pystray setup callback: show the icon, then any notice raised before it was up.
+
+        Runs on pystray's setup thread. pystray's default setup only sets
+        ``visible``; a custom one must do that itself. Everything happens under
+        the notice lock, so a keyed notice raised meanwhile on another thread
+        (voice finishing) is shown after the queued ones, never before them.
+        """
+        with self._notice_lock:
+            try:
+                icon.visible = True
+                logger.info("Tray icon visible")
+            except Exception:
+                logger.warning("Could not show the tray icon", exc_info=True)
+            pending = list(self._pending_notices.values())
+            self._pending_notices.clear()
+            for title, message in pending:
+                self._last_tray_notification = time.time()
+                self._show_notice(icon, title, message)
+            start_welcome = self._welcome_pending
+            self._welcome_pending = False  # once, even if the tray restarts
+        if start_welcome:
+            # Its own thread, not this setup thread: pystray joins the setup
+            # thread on stop, and the dialog waits for the user. Through the
+            # gui_theme singleton root, as Settings opens from a menu thread.
+            threading.Thread(
+                target=self._show_welcome_safely, name="cp-welcome", daemon=True,
+            ).start()
+
+    @staticmethod
+    def _show_welcome_safely() -> None:
+        """Show the first-run welcome dialog; a dialog that fails must not take anything down."""
+        logger.info("First run — showing welcome dialog (capture already running)")
+        try:
+            show_welcome_dialog()
+        except Exception:
+            logger.exception("Welcome dialog failed; continuing without it")
 
     # ── Status & Tray ─────────────────────────────────────────────
 
@@ -809,6 +906,8 @@ class ContextPulseDaemon:
             elif hasattr(mod, "is_alive") and callable(mod.is_alive):
                 alive = mod.is_alive()
             status = "ON" if alive else "OFF"
+            if name == "voice" and self._voice_downloading:
+                status = "DOWNLOADING"
             parts.append(f"{name}={status}")
         if self._module_errors:
             for name, err in self._module_errors.items():
@@ -1002,11 +1101,6 @@ class ContextPulseDaemon:
         # data cleanup and defence in depth, not the control.
         start_secret_migration()
 
-        # First-run welcome
-        if is_first_run():
-            logger.info("First run — showing welcome dialog")
-            show_welcome_dialog()
-
         logger.info("ContextPulse starting (pid=%d)", os.getpid())
         logger.info("Modules: %s", ", ".join(n for n, _ in self._modules))
         if self._module_errors:
@@ -1032,6 +1126,19 @@ class ContextPulseDaemon:
             target=self._watchdog_loop, daemon=True
         )
         self._daemon_watchdog_thread.start()
+
+        # First-run welcome. AFTER the modules, the MCP server and the watchdog
+        # have started (cp-first-run-dialog-blocks-capture: when it ran first,
+        # a new user's machine captured nothing and port 8420 stayed closed for
+        # as long as the dialog sat unread). On Windows it opens from
+        # _on_tray_ready, so the tray icon -- with Pause Capture and Quit --
+        # is on screen before the dialog that says capture is running. macOS
+        # keeps it on the main thread before the menu bar (Tk there must own
+        # the main thread).
+        self._welcome_pending = is_first_run()
+        if self._welcome_pending and sys.platform == "darwin":
+            self._welcome_pending = False
+            self._show_welcome_safely()
 
         # System tray — platform-branched
         if sys.platform == "darwin":
@@ -1066,7 +1173,9 @@ class ContextPulseDaemon:
             _tray_attempt = 0
             while True:
                 _tray_start = time.time()
-                self.tray.run()  # blocks until quit or unexpected exit
+                # blocks until quit or unexpected exit; setup shows the icon and
+                # any notice raised before it existed (_on_tray_ready)
+                self.tray.run(setup=self._on_tray_ready)
                 _tray_runtime = time.time() - _tray_start
                 if not self._running:
                     break  # intentional quit via menu
@@ -1121,6 +1230,20 @@ def _write_fatal_crash_log(header: str) -> None:
             f.write(f"\n{'='*60}\n")
     except Exception:
         pass
+
+
+def _voice_model_needs_download() -> bool:
+    """Whether starting voice will download the Whisper model first (no network call).
+
+    macOS on Apple Silicon uses mlx-whisper, which manages its own model, so
+    the faster-whisper check does not apply there.
+    """
+    if sys.platform == "darwin":
+        return False
+    from contextpulse_voice.config import get_voice_config
+    from contextpulse_voice.model_manager import model_needs_download
+
+    return model_needs_download(get_voice_config()["whisper_model"])
 
 
 MCP_DEFAULT_PORT = 8420  # contextpulse_core.mcp_unified.MCP_PORT; not imported (heavy module)
@@ -1216,6 +1339,58 @@ def _acquire_single_instance_or_exit() -> object:
     return mutex
 
 
+AUTO_CONTEXT_MODULE = "contextpulse_core.auto_context"
+TRANSCRIBE_FLAG = "--transcribe"  # contextpulse_voice.transcribe_cli.FLAG
+
+
+def _auto_context_argv(argv: list[str]) -> list[str] | None:
+    """The auto-context arguments if ``argv`` is ``-m contextpulse_core.auto_context ...``."""
+    if len(argv) >= 2 and argv[0] == "-m" and argv[1] == AUTO_CONTEXT_MODULE:
+        return argv[2:]
+    return None
+
+
+def _run_setup(argv: list[str]) -> None:
+    """``contextpulse --setup [client] [--force] [--no-auto-context]``."""
+    from contextpulse_sight import setup as sight_setup
+
+    idx = argv.index("--setup")
+    target = argv[idx + 1].lower() if idx + 1 < len(argv) else ""
+    if target == "print":
+        sight_setup.print_config()
+        return
+
+    if target in sight_setup.KNOWN_CLIENTS:
+        # `--setup claude-code` configures claude-code and NOTHING else.
+        # It used to fall through to setup_all(), which also configured
+        # Cursor -- whose path was cwd-relative, so running this from a
+        # checkout wrote the live token into the working tree of a public
+        # repo. Naming a client now means that client only.
+        sight_setup.setup_client(target)
+    elif target and not target.startswith("-"):
+        print(f"Unknown client: {target}")
+        print(f"Supported: {', '.join(sight_setup.KNOWN_CLIENTS)}, print")
+        return
+    else:
+        target = ""
+        sight_setup.setup_all()
+
+    # Auto-context is on by default wherever Claude Code is configured; the step
+    # prints what it sends and how to opt out (--no-auto-context, off, uninstall).
+    from contextpulse_core import auto_context
+
+    auto_context.setup_step(target, argv)
+
+    # Install companion skills (both the all-clients and single-client paths)
+    print("\n--- Companion Skills ---")
+    from contextpulse_core import skill_setup
+
+    force = "--force" in argv
+    skill_setup.install_skills("claude-code", force=force)
+    skill_setup.install_skills("gemini", force=force)
+    skill_setup.print_ecosystem_status()
+
+
 def main() -> None:
     """Entry point for contextpulse CLI command."""
     # Licence commands: no daemon, no mutex, no log file. Same code path as the
@@ -1224,6 +1399,26 @@ def main() -> None:
 
     if license_cli.handles(sys.argv[1:]):
         sys.exit(license_cli.main(sys.argv[1:]))
+
+    # Auto-context from the installed build: the hook `install` registers is
+    # ``ContextPulseCLI.exe -m contextpulse_core.auto_context hook``, because a
+    # frozen build has no Python to run the module. No daemon, no lock, no log.
+    ac_argv = _auto_context_argv(sys.argv[1:])
+    if ac_argv is not None:
+        from contextpulse_core import auto_context
+
+        sys.exit(auto_context.main(ac_argv))
+
+    # `--transcribe FILE`: check the voice model without a microphone. Matched
+    # here, not by importing the voice package first, so a source install
+    # without it gets an error instead of a daemon.
+    if any(a.split("=", 1)[0] == TRANSCRIBE_FLAG for a in sys.argv[1:]):
+        try:
+            transcribe_cli = importlib.import_module("contextpulse_voice.transcribe_cli")
+        except ImportError:
+            print("--transcribe needs the ContextPulse voice package.", file=sys.stderr)
+            sys.exit(2)
+        sys.exit(transcribe_cli.main(sys.argv[1:]))
 
     # Installed build: the same executable runs the MCP server when the daemon
     # re-launches it with --mcp-server (see _start_bundled_mcp_server). Before
@@ -1238,38 +1433,9 @@ def main() -> None:
 
     _setup_logging()
 
-    # Handle --setup flag for MCP config + companion skills
+    # Handle --setup flag for MCP config + companion skills + auto-context
     if "--setup" in sys.argv:
-        from contextpulse_sight.setup import KNOWN_CLIENTS, print_config, setup_all, setup_client
-        idx = sys.argv.index("--setup")
-        target = sys.argv[idx + 1].lower() if idx + 1 < len(sys.argv) else ""
-        if target == "print":
-            print_config()
-            return
-
-        if target in KNOWN_CLIENTS:
-            # `--setup claude-code` configures claude-code and NOTHING else.
-            # It used to fall through to setup_all(), which also configured
-            # Cursor -- whose path was cwd-relative, so running this from a
-            # checkout wrote the live token into the working tree of a public
-            # repo. Naming a client now means that client only.
-            setup_client(target)
-        elif target and not target.startswith("-"):
-            print(f"Unknown client: {target}")
-            print(f"Supported: {', '.join(KNOWN_CLIENTS)}, print")
-            return
-        else:
-            setup_all()
-
-        # Install companion skills (both the all-clients and single-client paths)
-        print("\n--- Companion Skills ---")
-        from contextpulse_core.skill_setup import install_skills
-        force = "--force" in sys.argv
-        install_skills("claude-code", force=force)
-        install_skills("gemini", force=force)
-        # Show ecosystem status
-        from contextpulse_core.skill_setup import print_ecosystem_status
-        print_ecosystem_status()
+        _run_setup(sys.argv[1:])
         return
 
     # Handle --status flag

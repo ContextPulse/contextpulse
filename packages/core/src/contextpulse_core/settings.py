@@ -308,7 +308,7 @@ def _build_and_run() -> None:
 
     voice_llm_var = tk.StringVar(master=root, value="1" if cfg["voice_always_use_llm"] else "0")
     tk.Checkbutton(
-        frame, text="  Always use AI cleanup (requires Anthropic API key)",
+        frame, text="  AI cleanup (uses Claude Code if installed, else the API key below)",
         variable=voice_llm_var, onvalue="1", offvalue="0",
         font=("Segoe UI", 10),
         fg=gui_theme.TEXT, bg=gui_theme.BG, selectcolor=gui_theme.BG,
@@ -585,7 +585,7 @@ def _build_and_run() -> None:
             "hotkey_pause": hk_pause_var.get().strip().lower() or _DEFAULTS["hotkey_pause"],
             # Voice
             "voice_hotkey": voice_hotkey_var.get().strip().lower() or _DEFAULTS["voice_hotkey"],
-            "voice_fix_hotkey": voice_fix_var.get().strip().lower() or _DEFAULTS["voice_fix_hotkey"],
+            "voice_fix_hotkey": voice_fix_var.get().strip().lower(),  # empty = Fix-last off
             "voice_whisper_model": voice_model_var.get() or _DEFAULTS["voice_whisper_model"],
             "voice_always_use_llm": voice_llm_var.get() == "1",
             "voice_anthropic_api_key": voice_api_var.get().strip(),

@@ -10,6 +10,7 @@ from contextpulse_voice.transcriber import (
     _DEFAULT_THRESHOLDS,
     _MODEL_THRESHOLDS,
     LocalTranscriber,
+    _is_prompt_echo,
     _segment_is_degenerate,
 )
 
@@ -477,7 +478,8 @@ class TestDegenerateOutputGuard:
         self, MockModel, mock_path, mock_sys, caplog
     ):
         """A dropped segment must be visible in the log at WARNING with its
-        compression ratio, timespan, and a preview -- never a silent drop."""
+        compression ratio, timespan and length -- never a silent drop, and
+        never the dictated words."""
         import logging
 
         mock_sys.platform = "linux"
@@ -498,7 +500,8 @@ class TestDegenerateOutputGuard:
         assert warnings, "a dropped segment must emit a WARNING log record"
         combined = " ".join(r.getMessage() for r in warnings)
         assert "18.6" in combined
-        assert "Shading" in combined
+        assert "discarded 26 chars" in combined
+        assert "Shading" not in combined
 
     @patch("contextpulse_voice.transcriber.sys")
     @patch("contextpulse_voice.model_manager.get_model_path", return_value="fake")
@@ -589,3 +592,139 @@ class TestWhisperThreadBudget:
             os.environ.pop("CONTEXTPULSE_WHISPER_THREADS", None)
             LocalTranscriber(model_size="small")
         assert mock_model.call_args.kwargs["cpu_threads"] == 6
+
+
+class TestPromptEcho:
+    """Whisper hands the vocabulary prompt back as the transcript when the
+    clip holds no speech. The list reads as ordinary text to the
+    compression-ratio guard, so it reached the cursor."""
+
+    PROMPT = "API, SDK, ACE, PDF, OneDrive, BrightHarbor"
+
+    def test_list_of_prompt_terms_is_an_echo(self):
+        assert _is_prompt_echo("API, API, CSV, SDK, ACE, PDF, API, CSV,", self.PROMPT)
+
+    def test_one_bare_prompt_term_is_an_echo(self):
+        assert _is_prompt_echo("OneDrive.", self.PROMPT)
+
+    def test_sentence_naming_prompt_terms_is_not_an_echo(self):
+        assert not _is_prompt_echo("Put the PDF in OneDrive.", self.PROMPT)
+
+    def test_sentence_with_commas_is_not_an_echo(self):
+        assert not _is_prompt_echo(
+            "Move the API, then check SDK, and tell me what is left.", self.PROMPT
+        )
+
+    def test_list_mostly_outside_the_prompt_is_not_an_echo(self):
+        assert not _is_prompt_echo("eggs, milk, bread, PDF", self.PROMPT)
+
+    def test_no_prompt_or_no_text_is_never_an_echo(self):
+        assert not _is_prompt_echo("API, SDK", "")
+        assert not _is_prompt_echo("", self.PROMPT)
+        assert not _is_prompt_echo(" , . ", self.PROMPT)
+
+
+class TestRetryWithoutPrompt:
+    """A clip that looped or echoed the prompt is transcribed once more,
+    without the prompt and over voiced audio only."""
+
+    PROMPT = "SETTING, MARLO, API, SDK"
+
+    def _run(self, passes, prompt=PROMPT):
+        """Transcribe with a model whose successive calls return *passes*."""
+        with (
+            patch("contextpulse_voice.transcriber.sys") as mock_sys,
+            patch("contextpulse_voice.model_manager.get_model_path", return_value="fake"),
+            patch("faster_whisper.WhisperModel") as MockModel,
+        ):
+            mock_sys.platform = "linux"
+            info = MagicMock(duration=3.0, language="en")
+            model = MockModel.return_value
+            model.transcribe.side_effect = [
+                p if isinstance(p, Exception) else (p, info) for p in passes
+            ]
+            text = LocalTranscriber(model_size="small").transcribe(
+                b"fake_wav_bytes", initial_prompt=prompt
+            )
+            return text, model.transcribe.call_args_list
+
+    LOOP = _mock_segment("SETTING, SETTING, SETTING", compression_ratio=17.4)
+
+    def test_looped_clip_recovers_the_speech(self):
+        text, calls = self._run([[self.LOOP], [_mock_segment("Open the settings.")]])
+        assert text == "Open the settings."
+        assert len(calls) == 2
+
+    def test_retry_drops_the_prompt_and_filters_to_voiced_audio(self):
+        _, calls = self._run([[self.LOOP], [_mock_segment("Open the settings.")]])
+        assert calls[0].kwargs["initial_prompt"] == self.PROMPT
+        assert calls[0].kwargs.get("vad_filter", False) is False
+        retry = calls[1].kwargs
+        assert retry["initial_prompt"] is None
+        assert retry["vad_filter"] is True
+        assert retry["condition_on_previous_text"] is False
+
+    def test_each_pass_reads_the_whole_clip(self):
+        """A BytesIO shared by both passes would be at EOF for the second."""
+        _, calls = self._run([[self.LOOP], [_mock_segment("Open the settings.")]])
+        assert calls[0].args[0] is not calls[1].args[0]
+        assert calls[1].args[0].getvalue() == b"fake_wav_bytes"
+
+    def test_silent_clip_that_looped_stays_empty(self):
+        text, calls = self._run([[self.LOOP], []])
+        assert text == ""
+        assert len(calls) == 2
+
+    def test_silence_phrase_from_the_retry_is_not_pasted(self):
+        """Without a prompt, Whisper writes 'Thank you.' over silence at
+        no_speech 0.86-0.92 (measured 2026-11-25)."""
+        text, _ = self._run(
+            [[self.LOOP], [_mock_segment("Thank you.", no_speech_prob=0.86)]]
+        )
+        assert text == ""
+
+    def test_second_loop_is_dropped_too_and_not_retried_again(self):
+        text, calls = self._run([[self.LOOP], [self.LOOP]])
+        assert text == ""
+        assert len(calls) == 2
+
+    def test_prompt_echo_on_a_silent_clip_pastes_nothing(self):
+        text, _ = self._run([[_mock_segment("API, API, SDK, API")], []])
+        assert text == ""
+
+    def test_prompt_echo_over_real_speech_returns_the_speech(self):
+        text, _ = self._run(
+            [[_mock_segment("API, SDK")], [_mock_segment("Send it to the printer.")]]
+        )
+        assert text == "Send it to the printer."
+
+    def test_prompt_terms_really_dictated_keep_their_spelling(self):
+        text, _ = self._run(
+            [[_mock_segment("API, Marlo.")], [_mock_segment("API Marler")]]
+        )
+        assert text == "API, Marlo."
+
+    def test_partial_loss_takes_the_fuller_retry(self):
+        good = _mock_segment("First half of it.")
+        text, _ = self._run(
+            [[good, self.LOOP], [good, _mock_segment("And the second half.")]]
+        )
+        assert text == "First half of it. And the second half."
+
+    def test_partial_loss_keeps_the_first_pass_when_the_retry_has_less(self):
+        text, _ = self._run(
+            [[_mock_segment("First half of it."), self.LOOP], [_mock_segment("First")]]
+        )
+        assert text == "First half of it."
+
+    def test_ordinary_clip_is_transcribed_once(self):
+        text, calls = self._run([[_mock_segment("Put the API docs away.")]])
+        assert text == "Put the API docs away."
+        assert len(calls) == 1
+
+    def test_retry_failure_keeps_the_first_pass_and_is_logged(self, caplog):
+        text, _ = self._run(
+            [[_mock_segment("First half."), self.LOOP], RuntimeError("no vad model")]
+        )
+        assert text == "First half."
+        assert "no vad model" in caplog.text

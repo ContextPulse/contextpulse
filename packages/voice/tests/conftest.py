@@ -85,6 +85,43 @@ def restore_mocked_modules():
             sys.modules[mod_name] = original
 
 
+@pytest.fixture(autouse=True)
+def no_real_claude_cli(monkeypatch):
+    """No unit test may start the real Claude Code CLI.
+
+    AI cleanup is now on by default and reaches the CLI with no key, so any
+    test that drives a dictation would otherwise spawn ``claude -p`` on a dev
+    box that has it installed (it did, once, before this fixture). A test that
+    wants the CLI route patches find_claude itself; the opt-in live tests
+    (CONTEXTPULSE_LIVE_BRIEF=1) keep the real one.
+    """
+    import os
+
+    if os.environ.get("CONTEXTPULSE_LIVE_BRIEF") == "1":
+        return
+    from contextpulse_voice import llm_backend
+
+    monkeypatch.setattr(llm_backend, "find_claude", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def no_real_vocabulary_scan(monkeypatch, tmp_path_factory):
+    """The context filter must not scan the real ~/Projects and skills in a test.
+
+    No scanned keys by default; a test that needs some patches scanned_keys
+    or _scan_names. No common words either, unless a test patches them in,
+    so the real Whisper tokenizer never decides a test's outcome.
+    """
+    from contextpulse_voice import context_vocab, vocabulary
+
+    monkeypatch.setattr(context_vocab, "_scan_names", lambda: frozenset())
+    monkeypatch.setattr(context_vocab, "_scan_keys_cache", None)
+    monkeypatch.setattr(vocabulary, "common_words", lambda: frozenset())
+    monkeypatch.setattr(vocabulary, "_index_cache", None)
+    monkeypatch.setattr(context_vocab, "projects_root",
+                        lambda: Path(tmp_path_factory.getbasetemp()) / "no-projects")
+
+
 @pytest.fixture
 def voice_data_dir(tmp_path):
     """Create a temporary voice data directory."""

@@ -483,6 +483,10 @@ class TestVocabularyMerge:
             json.dumps({"context pulse": "ContextPulse", "task runner": "TaskRunner"})
         )
         monkeypatch.setattr(vocabulary, "CONTEXT_VOCAB_FILE", context_file)
+        # Context entries apply when the directory/skills scan produces them.
+        from contextpulse_voice import context_vocab
+        monkeypatch.setattr(context_vocab, "scanned_keys",
+                            lambda: frozenset({"context pulse", "task runner"}))
 
         data = vocabulary._load_vocabulary()
         assert data["git hub"] == "GitHub"
@@ -515,7 +519,7 @@ class TestVocabularyMerge:
         monkeypatch.setattr(vocabulary, "VOCAB_FILE", user_file)
 
         learned_file = tmp_path / "vocabulary_learned.json"
-        learned_file.write_text(json.dumps({"context pulse": "CP-learned"}))
+        learned_file.write_text(json.dumps({"context pulse": "ContextPulse-learned"}))
         monkeypatch.setattr(vocabulary, "LEARNED_VOCAB_FILE", learned_file)
 
         context_file = tmp_path / "vocabulary_context.json"
@@ -524,4 +528,4 @@ class TestVocabularyMerge:
 
         data = vocabulary._load_vocabulary()
         # Learned takes priority over context
-        assert data["context pulse"] == "CP-learned"
+        assert data["context pulse"] == "ContextPulse-learned"

@@ -43,6 +43,7 @@ from contextpulse_sight.privacy import (
     get_foreground_process_name,
     get_foreground_window_title,
     is_blocked,
+    is_record_blocked,
     is_title_blocked,
 )
 from contextpulse_sight.redact import redact_sensitive
@@ -658,25 +659,55 @@ def get_activity_summary(hours: float = 8.0) -> str:
 
 @mcp_app.tool()
 @_track_call
-def search_history(query: str, minutes_ago: int = 60) -> str:
-    """Search screen history via OCR text and window titles.
+def search_history(query: str, minutes_ago: int = 60, sources: str = "all") -> str:
+    """Search what was on screen, copied, dictated or corrected.
 
-    Uses full-text search to find when specific content was on screen.
-    Useful for finding errors, specific pages, or conversations.
+    Finds when specific content appeared: window titles and on-screen (OCR)
+    text, clipboard copies, voice dictations and typing corrections. Every
+    source is matched on its REDACTED text and filtered by the privacy
+    blocklist. Useful for finding errors, pages, conversations, or something
+    the user said or copied earlier.
 
     Args:
-        query: Search terms (searches window titles, app names, and OCR text).
-        minutes_ago: How far back to search (default 60 minutes).
+        query: Search terms.
+        minutes_ago: How far back to search (default 60 minutes, at most 1 week).
+        sources: "all" (default), or a comma list of screen, clipboard, voice, touch.
     """
     minutes_ago = max(1, min(minutes_ago, 10080))  # cap at 1 week
     if not query or not query.strip():
         return "Search query cannot be empty."
+    wanted = {s.strip().lower() for s in (sources or "all").split(",") if s.strip()}
+    if not wanted or "all" in wanted:
+        wanted = set(_SEARCH_SOURCES)
+    unknown = wanted - set(_SEARCH_SOURCES)
+    if unknown:
+        return (
+            f"Unknown source(s): {', '.join(sorted(unknown))}. "
+            f"Use all, or any of: {', '.join(_SEARCH_SOURCES)}."
+        )
+    sections: list[str] = []
+    if "screen" in wanted:
+        sections.extend(_search_screen(query, minutes_ago))
+    if "clipboard" in wanted:
+        sections.extend(_search_clipboard_section(query, minutes_ago))
+    kinds = tuple(k for k in ("voice", "touch") if k in wanted)
+    if kinds:
+        sections.extend(_search_events_section(query, minutes_ago, kinds))
+    if not sections:
+        return f"No results for '{query}' in the last {minutes_ago} minutes."
+    return "\n".join(sections)
+
+
+_SEARCH_SOURCES = ("screen", "clipboard", "voice", "touch")
+
+
+def _search_screen(query: str, minutes_ago: int) -> list[str]:
     results = _activity_db.search(query, minutes_ago)
     if not results:
-        return f"No results for '{query}' in the last {minutes_ago} minutes."
+        return []
 
     # Filter out results from blocked windows
-    filtered = [r for r in results if not is_title_blocked(r.get("window_title", ""))]
+    filtered = [r for r in results if not is_record_blocked(r)]
     skipped = len(results) - len(filtered)
 
     lines = [f"=== Search: '{query}' ({len(filtered)} results) ===\n"]
@@ -691,7 +722,40 @@ def search_history(query: str, minutes_ago: int = 60) -> str:
         lines.append(f"  Monitor: {r['monitor_index']}, Frame: {r.get('frame_path', 'N/A')}")
         lines.append("")
 
-    return "\n".join(lines)
+    return lines
+
+
+def _search_clipboard_section(query: str, minutes_ago: int) -> list[str]:
+    results = [e for e in _activity_db.search_clipboard(query, minutes_ago)
+               if not is_title_blocked(e.get("text") or "")]
+    if not results:
+        return []
+    lines = [f"=== Clipboard: '{query}' ({len(results)} results) ===\n"]
+    for e in results:
+        ts_str = datetime.fromtimestamp(e["timestamp"]).strftime("%Y-%m-%d %H:%M:%S")
+        text = _redact(e["text"])
+        preview = text[:200].replace("\n", " ")
+        lines.append(f"[{ts_str}] copied: {preview}{'...' if len(text) > 200 else ''}")
+    lines.append("")
+    return lines
+
+
+def _search_events_section(query: str, minutes_ago: int, kinds: tuple[str, ...]) -> list[str]:
+    rows = [
+        r for r in _activity_db.search_event_text(query, minutes_ago, kinds)
+        if not is_record_blocked(r) and not is_title_blocked(r["text"])
+    ]
+    if not rows:
+        return []
+    lines = [f"=== Voice and corrections: '{query}' ({len(rows)} results) ===\n"]
+    for r in rows:
+        ts_str = datetime.fromtimestamp(r["timestamp"]).strftime("%Y-%m-%d %H:%M:%S")
+        where = f" in {_redact(r['app_name'])}" if r.get("app_name") else ""
+        text = _redact(r["text"])
+        preview = text[:200].replace("\n", " ")
+        lines.append(f"[{ts_str}] {r['kind']}{where}: {preview}{'...' if len(text) > 200 else ''}")
+    lines.append("")
+    return lines
 
 
 @mcp_app.tool()
@@ -712,7 +776,7 @@ def get_context_at(minutes_ago: float = 5.0) -> list:
     if not record:
         return f"No frame found from approximately {minutes_ago:.0f} minutes ago."
 
-    if is_title_blocked(record.get("window_title", "")):
+    if is_record_blocked(record):
         return f"Frame from {minutes_ago:.0f} minutes ago is blocked by privacy blocklist."
 
     ts_str = datetime.fromtimestamp(record["timestamp"]).strftime("%H:%M:%S")
@@ -902,7 +966,7 @@ def search_all_events(query: str, minutes_ago: int = 60, modality: str | None = 
         return f"No results for '{query}'{scope} in the last {minutes_ago} minutes."
 
     # Filter blocked titles
-    filtered = [r for r in results if not is_title_blocked(r.get("window_title", ""))]
+    filtered = [r for r in results if not is_record_blocked(r)]
     skipped = len(results) - len(filtered)
 
     lines = [f"=== Cross-Modal Search: '{query}' ({len(filtered)} results) ===\n"]
@@ -963,7 +1027,11 @@ def get_event_timeline(minutes_ago: float = 5.0, modality: str | None = None) ->
         return f"No events{scope} in the last {minutes_ago:.0f} minutes."
 
     # Filter blocked titles
-    filtered = [e for e in events if not is_title_blocked(e.window_title)]
+    filtered = [
+        e for e in events
+        if not is_record_blocked({"window_title": e.window_title, "app_name": e.app_name,
+                                  "payload": e.payload})
+    ]
     skipped = len(events) - len(filtered)
 
     # Reverse to chronological order

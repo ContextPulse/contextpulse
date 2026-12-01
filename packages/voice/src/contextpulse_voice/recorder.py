@@ -10,6 +10,7 @@ import logging
 import threading
 import time
 import wave
+from collections.abc import Callable
 from typing import Optional
 
 import numpy as np
@@ -201,6 +202,52 @@ class Recorder:
 
                 time.sleep(0.05)  # check every 50ms
 
+            self._close_active_stream()
+            logger.info("Recording stopped — %d frames captured", len(self._frames))
+            return self._to_wav()
+        finally:
+            with self._lock:
+                self._frames = []
+
+    def frames_since(self, index: int) -> tuple[list[np.ndarray], int]:
+        """Frames captured after the first *index* frames of this recording.
+
+        Returns (new frames, the index to pass next time). Streaming
+        transcription reads the recording this way while the key is held. The
+        arrays are the recorder's own copies; callers must not modify them.
+        After start() the count restarts at 0, so an index from an earlier
+        recording returns nothing until the new one has caught up.
+        """
+        with self._lock:
+            frames = self._frames[max(index, 0):]
+            return frames, max(index, 0) + len(frames)
+
+    def stop_when(self, should_stop: Callable[[float], bool], max_tail_s: float = _MAX_TAIL_S) -> bytes:
+        """Keep recording until should_stop(elapsed seconds) is true or max_tail_s passes.
+
+        The streaming path's tail: its VAD knows when speech ended, including
+        silence that started before the key was released, so it does not need
+        the energy wait in stop_after_silence(). Returns WAV bytes.
+        """
+        try:
+            if self._stream is None:
+                logger.warning("stop_when called but no stream active")
+                return self._to_wav()
+            tail_start = time.monotonic()
+            while True:
+                elapsed = time.monotonic() - tail_start
+                if elapsed >= max_tail_s:
+                    logger.info("Tail extension hit max (%.1fs) — stopping", max_tail_s)
+                    break
+                try:
+                    done = should_stop(elapsed)
+                except Exception:
+                    logger.exception("Tail predicate failed — stopping now")
+                    done = True
+                if done:
+                    logger.info("Speech ended (VAD) after %.2fs tail — stopping", elapsed)
+                    break
+                time.sleep(0.02)
             self._close_active_stream()
             logger.info("Recording stopped — %d frames captured", len(self._frames))
             return self._to_wav()

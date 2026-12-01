@@ -1,0 +1,87 @@
+name: Install smoke test (Windows)
+
+# Builds the Windows installer from this commit on a fresh windows-latest
+# runner and runs scripts/install_smoke_test.ps1 against it: silent install,
+# first launch and welcome dialog, MCP endpoint + token, a second launch,
+# 60 s uptime, auto-context from the installed build, voice model download and
+# a transcribed WAV, then uninstall. The runner has never seen ContextPulse,
+# which is the point: it is the nearest thing to a stranger's PC.
+#
+# Manual (workflow_dispatch) or a push to a test/fresh-install* branch. It is
+# not on every push: a run builds PyInstaller from scratch and downloads the
+# Whisper model (~25 min of Windows minutes).
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['test/fresh-install*']
+
+permissions:
+  contents: read
+
+jobs:
+  install-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      # Pinned to the patch release the 0.1.2 installer was built with. 3.14.10
+      # ships Tcl/Tk 9 inside its DLL, which PyInstaller 6.19.0 cannot bundle,
+      # and the build script now refuses that build (run 46283844852).
+      - name: Set up Python 3.14.3
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.14.3"
+
+      - name: Build venv (.venv, as contextpulse.spec expects)
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          .venv\Scripts\python.exe -m pip install pip==26.1.1
+          # rapidocr-onnxruntime 1.4.4 declares Requires-Python <3.13, so pip
+          # will not pick it on 3.14 and resolves 1.2.3 instead. The 0.1.2
+          # installer shipped 1.4.4 (uv installed it in the build venv), so
+          # install that exact wheel first; the resolver below keeps it.
+          .venv\Scripts\python.exe -m pip install --no-deps --ignore-requires-python rapidocr-onnxruntime==1.4.4
+          if ($LASTEXITCODE -ne 0) { throw "rapidocr pre-install failed" }
+          # -c pins every resolved package to the venv the 0.1.2 installer was
+          # built from; it installs nothing by itself.
+          .venv\Scripts\python.exe -m pip install -c constraints-windows-build.txt -e packages/core -e packages/screen -e packages/voice -e packages/touch -e packages/memory -e packages/project -e packages/knowledge pyinstaller
+          if ($LASTEXITCODE -ne 0) { throw "pip install failed" }
+          New-Item -ItemType Directory -Force smoke | Out-Null
+          .venv\Scripts\python.exe --version > smoke\build-env.txt
+          .venv\Scripts\python.exe -m pip freeze >> smoke\build-env.txt
+
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          $have = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ }
+          if (-not $have) { choco install innosetup -y --no-progress; if ($LASTEXITCODE -ne 0) { throw "innosetup install failed" } }
+
+      - name: Build installer
+        shell: pwsh
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build_windows_installer.ps1
+
+      - name: Run install smoke test
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem installer_output\ContextPulseSetup-*.exe | Select-Object -First 1
+          pwsh -NoProfile -File scripts\install_smoke_test.ps1 -Installer $setup.FullName -OutDir smoke
+
+      - name: Upload smoke results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: install-smoke-results
+          path: smoke/
+          retention-days: 14
+
+      - name: Upload installer
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: installer_output/*.exe
+          retention-days: 7
+          if-no-files-found: ignore

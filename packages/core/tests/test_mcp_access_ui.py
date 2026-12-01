@@ -256,3 +256,22 @@ def test_first_run_tells_the_user_the_agent_needs_a_token():
     assert "MCP Access" in src
     assert "contextpulse --setup claude-code" in src
     assert "Copy MCP config" in src
+
+
+def test_first_run_says_capture_is_running_and_voice_downloads_a_model():
+    # The dialog no longer blocks capture (cp-first-run-dialog-blocks-capture),
+    # and the first voice start downloads a model; the user is told both.
+    src = Path(first_run.__file__).read_text(encoding="utf-8")
+    assert "Capture is already running:" in src
+    assert "it downloads now;" in src and "a tray notice says when it is ready." in src
+
+
+def test_first_run_names_the_real_pause_and_quit_controls():
+    # Capture is running before the dialog opens, so the dialog must say how
+    # to stop it, in the words the tray menu actually uses.
+    src = Path(first_run.__file__).read_text(encoding="utf-8")
+    menu = Path(daemon.__file__).read_text(encoding="utf-8")
+    assert "Capture is already running: your screen, clipboard and keyboard/mouse" in src
+    assert "tray icon > Pause Capture" in src and '"Pause Capture"' in menu
+    assert "tray icon > Quit" in src and 'pystray.MenuItem("Quit"' in menu
+    assert "Ctrl+Shift+P" in src

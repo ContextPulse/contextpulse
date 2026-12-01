@@ -142,8 +142,72 @@ def get_foreground_process_name() -> str:
 
 
 def is_blocked() -> bool:
-    """Return True if the foreground window matches any blocklist pattern."""
-    return is_title_blocked(get_foreground_window_title())
+    """Return True if the foreground window's title OR process name matches the blocklist.
+
+    The process name is checked as well as the title because a password
+    manager's own window need not carry its name: the 1Password desktop app
+    titles its window with the vault name ("PERSONAL"), which matches nothing,
+    so before 2026-11-27 its frames were captured and OCR'd
+    (cp-capture-blocklist-title-only-ocr).
+    """
+    return is_title_blocked(get_foreground_window_title()) or is_app_blocked(
+        get_foreground_process_name()
+    )
+
+
+def is_app_blocked(app_name: str) -> bool:
+    """Return True if a process name ("1Password.exe") matches any blocklist pattern."""
+    return is_title_blocked(app_name)
+
+
+# -- Content markers: decide on what was CAPTURED ---------------------------
+
+def _content_markers() -> tuple[str, ...]:
+    """Lower-cased content markers as configured right now."""
+    markers = cfg_get("ocr_block_markers", _DEFAULTS["ocr_block_markers"])
+    if not isinstance(markers, (list, tuple)):
+        logger.warning("ocr_block_markers is %r, not a list -- using the defaults", type(markers).__name__)
+        markers = _DEFAULTS["ocr_block_markers"]
+    return tuple(str(m).strip().lower() for m in markers if str(m).strip())
+
+
+def content_block_reason(text: str | None) -> str | None:
+    """Return the marker that makes captured text unstorable, or None.
+
+    The title and process checks look at the FOREGROUND window only. They
+    cannot see a password-manager web vault in a browser window whose title
+    names nothing sensitive, nor anything on a second monitor. This check runs
+    on the text actually read off the frame, before any of it is written.
+    The default markers are password-manager web-vault hosts, which a browser
+    shows in its address bar; they are deliberately specific, because a match
+    drops the whole frame (text AND image). A page that merely mentions one of
+    those hosts is dropped too -- capture loss, the safe direction.
+    """
+    if not text:
+        return None
+    low = text.lower()
+    for marker in _content_markers():
+        if marker in low:
+            return marker
+    return None
+
+
+def is_record_blocked(record: dict) -> bool:
+    """True if a stored row must not be returned: title, app or text matches.
+
+    Used by the MCP tools on rows read back from storage, so rows written
+    before the content check existed are hidden as well.
+    """
+    if not record:
+        return False
+    return (
+        is_title_blocked(str(record.get("window_title") or ""))
+        or is_app_blocked(str(record.get("app_name") or ""))
+        or any(
+            content_block_reason(str(record.get(k) or "")) is not None
+            for k in ("ocr_text", "text_content", "payload")
+        )
+    )
 
 
 def is_title_blocked(title: str) -> bool:
@@ -152,12 +216,24 @@ def is_title_blocked(title: str) -> bool:
     Used by the capture loop before every capture and by the MCP tools to
     filter stored history before returning results.
     """
+    return title_block_reason(title) is not None
+
+
+def title_block_reason(title: str) -> str | None:
+    """Return the blocklist pattern that matches ``title``, or None.
+
+    The pattern names the rule that fired, so a caller can log WHICH rule
+    blocked something without logging the text it was checked against.
+    """
     if not title:
-        return False
+        return None
     patterns = _blocklist_patterns()
     if not patterns:
-        return False
-    return any(rx.search(title) for rx in _compiled_for(patterns))
+        return None
+    for pattern, rx in zip(patterns, _compiled_for(patterns), strict=True):
+        if rx.search(title):
+            return pattern
+    return None
 
 
 # -- Session lock/unlock detection ----------------------------------------

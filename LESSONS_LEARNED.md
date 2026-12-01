@@ -243,3 +243,32 @@ only, so nothing David types to agents reached the store until transcript ingest
 **Fix/Pattern:** Measure coverage at the moments that matter (prompt times) before tuning
 extraction or retrieval. In Claude Code transcripts, `origin.kind == "human"` is the clean
 marker for prompts a person typed or dictated (cleaner than promptSource/entrypoint).
+
+### 2026-11-15 — Prove the published bytes, through the real UI
+
+**What happened:** The clean-machine test ran the 0.1.1 build. 0.1.2 was bumped and published
+untested, and activation was proven only through the CLI. David asked why the download wasn't
+tested. Run4 then started from contextpulse.ai's Download link and drove the tray's Enter
+License Key dialog with Win32 clicks under autologon (UI Automation can't see the taskbar). It
+found that ContextPulse's own clipboard history stores the pasted licence key. The CLI path
+could never have shown that.
+
+**Fix/Pattern:** After any rebuild or version bump, re-run the clean test on the published
+asset, starting from the site, and activate through the UI a buyer uses. Evidence:
+`.internal/installer-smoke/phaseb-ec2/run4/`.
+
+## 2026-11-26: a builder left its feature branch checked out in the live tree
+
+**What happened:** Cooper built the voice-tier branch (`feat/voice-tier-cleanup-edit`) in the main
+ContextPulse folder and left it checked out, while six review defects were still open. One of them
+can lose a dictation. The daemon runs from this folder, so its next restart would have run that code.
+The main session switched the folder back to `live/after-release-2026-11-16`, the branch it had been on.
+
+**Fix/Pattern:** An agent building in this repo ends its run on the branch it found, or builds in a
+worktree. A feature reaches the daemon only through a deliberate live test that David knows about.
+
+### 2026-11-29 — Synthetic speech passed a model switch that real voice failed
+
+Switching dictation to Whisper base.en for speed passed every text-to-speech benchmark (WER about 3%), then produced "contextp-", "treating bots" and "chip it" on David's first real dictations. On one 28 s recording of his voice, base.en got 9/77 words wrong against 7/77 for small.en streamed, at the same 0.5 s wait. A fresh-install CI run the same day also showed the Windows build shipped dead twice over on a newer Python or newer PyAV, which David's own venv hid.
+
+**Fix/Pattern:** measure any model or decoding change on real recordings of the user's voice with a known script (`voice_keep_audio` keeps the next N clips) before switching the user to it; TTS clips only show latency. Run `.github/workflows/install-smoke.yml` on a clean runner before any release, because a working dev venv says nothing about what a fresh build pulls.

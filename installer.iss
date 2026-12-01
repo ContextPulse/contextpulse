@@ -1,7 +1,7 @@
 ; ContextPulse Windows Installer -- Inno Setup 6 script
 ; Packs the PyInstaller onedir output (dist\ContextPulse\) into one setup exe.
 ; Build with scripts\build_windows_installer.ps1, which passes the version:
-;   ISCC.exe /DMyAppVersion=0.1.3 installer.iss
+;   ISCC.exe /DMyAppVersion=0.1.4 installer.iss
 ;
 ; Installs per-user (no admin): %LOCALAPPDATA%\Programs\ContextPulse by default.
 ; Silent install for scripted tests / deployment:
@@ -15,7 +15,7 @@
 
 #define MyAppName "ContextPulse"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.3"
+  #define MyAppVersion "0.1.4"
 #endif
 #define MyAppPublisher "Jerard Ventures LLC"
 #define MyAppURL "https://contextpulse.ai"
@@ -47,6 +47,10 @@ CloseApplications=no
 RestartApplications=no
 SetupIconFile=assets\contextpulse.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
+; Shown before install: what is captured, that dictation is beta, how to pause
+; or quit. Wording matches the first-run welcome dialog and the tray menu.
+; Skipped under /SILENT and /VERYSILENT, so scripted installs are unaffected.
+InfoBeforeFile=assets\installer-info-before.txt
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -54,6 +58,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "autostart"; Description: "Start ContextPulse when Windows starts"; GroupDescription: "Startup:"
+; Auto-context: on by default. Unticking it, or /MERGETASKS="!autocontext", leaves
+; Claude Code's settings alone. Inno remembers the choice on upgrade.
+Name: "autocontext"; Description: "Tell Claude Code sessions what you are working on (auto-context). A short block of recent screen text, activity and distilled facts is sent to your AI provider with each prompt"; GroupDescription: "Claude Code:"
 
 [Files]
 ; Everything PyInstaller produced: both exes and the shared _internal\ folder.
@@ -73,6 +80,9 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "ContextPulse"; ValueData: """{app}\{#MyAppExeName}"""; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
+; Register the auto-context hook in ~/.claude/settings.json. --respect-opt-out: a
+; user who ran `auto_context uninstall` is not opted back in by an upgrade.
+Filename: "{app}\{#MyCliExeName}"; Parameters: "-m contextpulse_core.auto_context install --yes --respect-opt-out"; StatusMsg: "Adding auto-context to Claude Code..."; Flags: runhidden waituntilterminated; Tasks: autocontext
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
 
 [Code]
@@ -97,4 +107,18 @@ begin
   // Otherwise files in use survive the uninstall.
   StopRunningCopies();
   Result := True;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+begin
+  // Auto-context registers "<app>\ContextPulseCLI.exe -m contextpulse_core.auto_context hook"
+  // in ~/.claude/settings.json. Left there, Claude Code runs a deleted exe on every
+  // session and prompt. Remove only our hook, while the exe still exists. A failure
+  // here must not block the uninstall. --app-uninstall: removing the app is not
+  // the user declining auto-context, so a later reinstall adds it again.
+  if CurUninstallStep = usUninstall then
+    Exec(ExpandConstant('{app}\{#MyCliExeName}'), '-m contextpulse_core.auto_context uninstall --app-uninstall',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 end;

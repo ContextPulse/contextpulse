@@ -24,6 +24,11 @@ if (-not $version) { throw "could not read version from pyproject.toml" }
 Write-Host "ContextPulse $version"
 
 if (-not $SkipPyInstaller) {
+    # Refuse a venv whose packages differ from constraints-windows-build.txt.
+    # A fresh resolve pulled PyAV 19.0.2 over the known-good 17.0.0 on
+    # 2026-11-29 and the installed build could not decode a dictation.
+    & $Python scripts\build_constraints.py check
+    if ($LASTEXITCODE -ne 0) { throw "build venv drifted from constraints-windows-build.txt (see DRIFT lines). Reinstall with: pip install -c constraints-windows-build.txt ..." }
     # A workspace .env must not leak into the build's import-time config.
     Remove-Item Env:CONTEXTPULSE_DOTENV -ErrorAction SilentlyContinue
     & $Python -m PyInstaller contextpulse.spec --noconfirm --clean --distpath dist --workpath build
@@ -31,6 +36,17 @@ if (-not $SkipPyInstaller) {
 }
 foreach ($exe in "ContextPulse.exe", "ContextPulseCLI.exe") {
     if (-not (Test-Path "dist\ContextPulse\$exe")) { throw "missing dist\ContextPulse\$exe" }
+}
+# Tcl/Tk data must be in the bundle: PyInstaller's tkinter runtime hook raises
+# before main() without it, so both exes die at launch, even for the licence
+# and auto-context commands. PyInstaller only WARNS when it cannot collect it.
+# Seen 2026-11-29: Python 3.14.10 (Tcl 9, data inside the DLL's zipfs) with
+# PyInstaller 6.19.0 built a 127 MB installer whose every launch failed with
+# 'Tcl data directory ...\_tcl_data not found'. Python 3.14.3 (Tcl 8.6) works.
+foreach ($d in "_tcl_data\init.tcl", "_tk_data\tk.tcl") {
+    if (-not (Test-Path "dist\ContextPulse\_internal\$d")) {
+        throw "dist\ContextPulse\_internal\$d is missing: PyInstaller did not bundle Tcl/Tk (see its TclTkInfo warnings). Build with a Python whose Tcl/Tk data is on disk, e.g. 3.14.3."
+    }
 }
 
 $iscc = @(

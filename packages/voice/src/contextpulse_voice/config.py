@@ -12,6 +12,7 @@ from contextpulse_core.config import APPDATA_DIR, load_config
 
 # Voice data directory (vocabulary, learned corrections, models, history)
 VOICE_DATA_DIR = APPDATA_DIR / "voice"
+AUDIO_SAMPLES_DIR = VOICE_DATA_DIR / "audio_samples"
 
 # Model cache directory
 MODEL_DIR = VOICE_DATA_DIR / "models"
@@ -26,7 +27,7 @@ USER_PROFILE_FILE = VOICE_DATA_DIR / "user_profile.json"
 def get_voice_config() -> dict:
     """Load voice-specific settings from shared ContextPulse config.
 
-    A pure rename of eight keys out of the merged config -- no defaults, no
+    A pure rename of the voice keys out of the merged config -- no defaults, no
     env reads. `load_config()` already applies CONTEXTPULSE_VOICE_HOTKEY,
     _FIX_HOTKEY, _MODEL and _ALWAYS_LLM (they are in `_ENV_MAP`) and already
     fills every key, so the fallbacks this used to carry could only ever be
@@ -38,11 +39,16 @@ def get_voice_config() -> dict:
         "hotkey": cfg["voice_hotkey"],
         "fix_hotkey": cfg["voice_fix_hotkey"],
         "whisper_model": cfg["voice_whisper_model"],
+        "language": cfg["voice_language"],
         "always_use_llm": cfg["voice_always_use_llm"],
+        "streaming": cfg["voice_streaming"],
+        "live_preview": cfg["voice_live_preview"],
+        "keep_audio": cfg["voice_keep_audio"],
         "anthropic_api_key": cfg["voice_anthropic_api_key"],
         "brief_hotkey": cfg["voice_brief_hotkey"],
         "brief_template": cfg["voice_brief_template"],
         "llm_backend": cfg["voice_llm_backend"],
+        "edit_hotkey": cfg["voice_edit_hotkey"],
     }
 
 

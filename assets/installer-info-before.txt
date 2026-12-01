@@ -1,0 +1,68 @@
+Before you install ContextPulse
+
+What ContextPulse records
+
+Once installed and started, ContextPulse runs in your system tray and
+captures, on this PC:
+
+  - your screen (a screenshot every few seconds, read into text),
+  - your clipboard,
+  - your keyboard and mouse activity,
+  - your voice dictation, while you hold a voice hotkey (the audio is
+    transcribed on this PC and the transcript is stored).
+
+All of it is stored locally on this PC. Your AI agents read it through
+a local MCP server that needs an access token; what an agent reads goes
+wherever that agent sends it.
+
+Claude Code auto-context is on by default
+
+If you use Claude Code, this installer adds a hook (auto-context) to it
+unless you untick "Tell Claude Code sessions what you are working on" on
+the next pages. With each prompt the hook adds a short block of what you
+are working on: recent screen text, window titles, dictations, copies
+and distilled facts, redacted first. That block goes to Anthropic with
+your prompt, like text you type. To turn it off later, run
+  ContextPulseCLI.exe -m contextpulse_core.auto_context uninstall
+from the install folder. Uninstalling ContextPulse removes the hook.
+
+What else leaves this PC
+
+Model downloads, which carry no data of yours: the speech model from
+huggingface.co the first time voice starts (a tray notice says when it
+is ready), and the two files of the embedding model the first time a
+memory is stored or searched.
+
+Six features send text to a Claude model at Anthropic. The four voice
+features use Claude Code whenever it is on your PATH. If it is signed
+out or cannot run, the call fails and they send nothing; they do not
+fall back to an API key. With no Claude Code they use your own API key
+if one is set. With neither, nothing is sent. They never send text
+that matches a secret pattern.
+
+  - Voice AI cleanup (on by default) sends each dictation, with up to
+    five recent window titles and known terms, redacted, to tidy it.
+    Turn it off in Settings.
+  - Fix-last (on by default) sends your last dictation to Claude when
+    you press Ctrl+Shift+Space, even with AI cleanup off. Clear its
+    hotkey in Settings to turn it off.
+  - Voice brief (on by default) sends a dictation made while holding
+    Ctrl+Alt+Space and pastes back a brief for an agent.
+  - Voice edit (on by default) sends the text you selected and your
+    spoken instruction while you hold Ctrl+Alt+Shift+Space.
+  - The vocabulary learner sends recent transcripts, redacted, only
+    when an API key is set.
+  - The fact consolidator sends recent captured text, redacted, only
+    when it is run or scheduled; the daemon never starts it.
+
+Voice dictation and voice edit are free and labelled beta.
+Dictation itself is transcribed on this PC.
+
+How to pause or stop it
+
+  - To pause screen capture: Ctrl+Shift+P, or the tray icon > Pause Capture.
+  - To stop everything: the tray icon > Quit.
+  - To remove it: Settings > Apps > ContextPulse > Uninstall.
+
+This installer is not code-signed yet, so Windows may show an
+"unknown publisher" warning.

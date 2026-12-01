@@ -27,8 +27,11 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable
@@ -47,6 +50,79 @@ _API_MODELS = {"haiku": "claude-haiku-4-5-20251001"}
 Runner = Callable[..., subprocess.CompletedProcess]
 
 _MAX_ARGV_CHARS = 24_000
+
+# The CLI's own failure messages. Some arrive as an ordinary result with
+# is_error false and exit 0 (seen for "Credit balance is too low"), and a
+# caller that trusted them would paste the error over the user's dictation.
+# Anchored at the start, so a dictation that merely mentions a credit balance
+# is still a cleanup.
+_CLI_ERROR_TEXT = re.compile(
+    r"^\s*(credit balance is too low|invalid api key|not logged in|please run /login"
+    r"|api error:|oauth token has expired|claude ai usage limit reached"
+    r"|your organization does not have access)",
+    re.IGNORECASE,
+)
+
+# After a timeout the process tree is killed, then given this long to exit.
+_KILL_GRACE_S = 5.0
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill ``proc`` and everything it started. Never raises."""
+    try:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=_KILL_GRACE_S)
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        logger.debug("Process-tree kill failed; killing the parent only", exc_info=True)
+    try:
+        proc.kill()
+    except OSError:
+        pass  # already gone
+
+
+def run_bounded(
+    cmd: list[str],
+    *,
+    timeout: float,
+    env: dict[str, str] | None = None,
+    cwd: str | None = None,
+    stdin: int | None = subprocess.DEVNULL,
+    encoding: str = "utf-8",
+    errors: str = "replace",
+    **_ignored: object,
+) -> subprocess.CompletedProcess:
+    """``subprocess.run(capture_output=True, text=True)`` whose timeout actually holds.
+
+    On Windows, ``subprocess.run`` kills only the direct child on timeout and
+    then waits, with no bound, for its pipes to close. A grandchild holding
+    them keeps that wait going (measured: a 1 s timeout returned after 25 s).
+    Output goes to temporary files instead of pipes, so nothing waits on EOF,
+    and on timeout the whole process tree is killed. Raises TimeoutExpired.
+    """
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        extra: dict[str, object] = {}
+        if sys.platform != "win32":
+            extra["start_new_session"] = True  # own process group, for killpg
+        proc = subprocess.Popen(cmd, stdin=stdin, stdout=out, stderr=err, env=env, cwd=cwd,
+                                **extra)
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            try:
+                proc.wait(timeout=_KILL_GRACE_S)
+            except subprocess.TimeoutExpired:
+                logger.warning("claude-cli did not exit after kill (pid %s)", proc.pid)
+            raise subprocess.TimeoutExpired(cmd, timeout) from None
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(
+            cmd, returncode,
+            out.read().decode(encoding, errors), err.read().decode(encoding, errors),
+        )
 
 
 @dataclass(frozen=True)
@@ -120,7 +196,7 @@ def run_claude_cli(
     model: str = "haiku",
     timeout: float = 30.0,
     exe: str | None = None,
-    runner: Runner = subprocess.run,
+    runner: Runner | None = None,
 ) -> LLMResult:
     """Run one prompt through ``claude -p``. Never raises."""
     exe = exe or find_claude()
@@ -147,7 +223,7 @@ def run_claude_cli(
         with tempfile.TemporaryDirectory(prefix="cp-llm-", ignore_cleanup_errors=True) as empty:
             # stdin=DEVNULL: `claude -p` also reads piped stdin and waits for its
             # EOF, so an inherited open pipe hangs the call until the timeout.
-            proc = runner(
+            proc = (runner or run_bounded)(
                 cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                 env=child_env(), cwd=empty, timeout=timeout, stdin=subprocess.DEVNULL,
             )
@@ -170,6 +246,9 @@ def run_claude_cli(
     text = str(payload.get("result") or "").strip()
     if not text:
         return fail("claude-cli returned empty result")
+    if _CLI_ERROR_TEXT.match(text):
+        # The error text, not a reply: report it as a failure so it is never pasted.
+        return fail(f"claude-cli error text: {text[:200]}")
     usage = payload.get("modelUsage")
     reported_model = next(iter(usage), "") if isinstance(usage, dict) else ""
     return LLMResult(ok=True, text=text, backend="claude-cli", model=reported_model,
@@ -211,6 +290,24 @@ def run_api(
                      duration_s=time.monotonic() - start)
 
 
+def resolve_backend(backend: str, api_key: str = "") -> str | None:
+    """The route ``complete`` would take, or None when no route can run.
+
+    ``auto`` picks the CLI when installed, then the API when a key is set.
+    An explicit route is returned as named when its prerequisite exists, so a
+    caller can decide before a call whether to show "cleaning" at all.
+    """
+    if backend == "auto":
+        if find_claude():
+            return "claude-cli"
+        return "api" if api_key else None
+    if backend == "claude-cli":
+        return "claude-cli" if find_claude() else None
+    if backend == "api":
+        return "api" if api_key else None
+    return None
+
+
 def complete(
     system_prompt: str,
     user_text: str,
@@ -219,19 +316,17 @@ def complete(
     model: str = "haiku",
     timeout: float = 30.0,
     api_key: str = "",
-    runner: Runner = subprocess.run,
+    runner: Runner | None = None,
 ) -> LLMResult:
     """Send one prompt by the chosen route. Never raises; ``ok`` says whether it ran."""
     if backend not in BACKENDS:
         return LLMResult(ok=False, text="", backend="none", error=f"unknown backend {backend!r}")
     if backend == "auto":
-        if find_claude():
-            backend = "claude-cli"
-        elif api_key:
-            backend = "api"
-        else:
+        resolved = resolve_backend("auto", api_key)
+        if resolved is None:
             return LLMResult(ok=False, text="", backend="none",
                              error="no claude CLI and no API key")
+        backend = resolved
     if backend == "claude-cli":
         return run_claude_cli(system_prompt, user_text, model=model, timeout=timeout, runner=runner)
     return run_api(system_prompt, user_text, model=model, api_key=api_key, timeout=timeout)

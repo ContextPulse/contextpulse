@@ -6,6 +6,7 @@ Records which apps/windows the user visits, links to buffer frames,
 and stores OCR text for searchable screen history.
 """
 
+import json
 import logging
 import sqlite3
 import threading
@@ -174,6 +175,16 @@ class ActivityDB:
             self._conn.execute(
                 "UPDATE activity SET ocr_text = ?, ocr_confidence = ? WHERE id = ?",
                 (ocr_text, confidence, row_id),
+            )
+            self._conn.commit()
+
+    def mark_blocked(self, row_id: int) -> None:
+        """Strip a row the privacy blocklist withheld: no title, no text, no frame."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE activity SET window_title = '[BLOCKED]', ocr_text = NULL, "
+                "ocr_confidence = 0.0, frame_path = NULL WHERE id = ?",
+                (row_id,),
             )
             self._conn.commit()
 
@@ -406,6 +417,71 @@ class ActivityDB:
             entry["text"] = redact_sensitive(entry.get("text") or "")
             if needle in entry["text"].lower():
                 out.append(entry)
+            if len(out) >= 20:
+                break
+        return out
+
+    def search_event_text(
+        self, query: str, minutes_ago: int = 60, kinds: tuple[str, ...] = ("voice", "touch")
+    ) -> list[dict]:
+        """Dictations and typing corrections whose REDACTED text contains ``query``.
+
+        Same contract as search_clipboard: rows are fetched by time window only,
+        their text is redacted, and the match runs in Python on the redacted
+        text, so no count or match is ever computed against raw stored text
+        (the extraction oracle the review closed for clipboard and OCR). The
+        scan is bounded by _SEARCH_SCAN_LIMIT, newest first, and at most 20
+        rows come back, each carrying only redacted text.
+
+        ``kinds``: "voice" for dictation transcripts, "touch" for typing
+        corrections (before and after text). Keystroke bursts hold no text.
+        """
+        clauses = []
+        if "voice" in kinds:
+            clauses.append("(modality = 'voice' AND event_type = 'transcription')")
+        if "touch" in kinds:
+            clauses.append("event_type = 'correction_detected'")
+        if not clauses or not query or not query.strip():
+            return []
+        cutoff = time.time() - (minutes_ago * 60)
+        needle = query.lower()
+        with self._lock:
+            has = self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'"
+            ).fetchone()
+            if not has:
+                return []
+            rows = self._conn.execute(
+                "SELECT timestamp, modality, event_type, app_name, window_title, payload "
+                f"FROM events WHERE timestamp >= ? AND ({' OR '.join(clauses)}) "
+                "ORDER BY timestamp DESC LIMIT ?",
+                (cutoff, self._SEARCH_SCAN_LIMIT),
+            ).fetchall()
+        out: list[dict] = []
+        for row in rows:
+            try:
+                payload = json.loads(row["payload"] or "{}")
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if row["event_type"] == "correction_detected":
+                kind = "correction"
+                before = redact_sensitive(str(payload.get("original_text") or ""))
+                after = redact_sensitive(str(payload.get("corrected_text") or ""))
+                text = f"{before} -> {after}"
+            else:
+                kind = "dictation"
+                text = redact_sensitive(str(payload.get("transcript") or ""))
+            if not text.strip() or needle not in text.lower():
+                continue
+            out.append({
+                "timestamp": row["timestamp"],
+                "kind": kind,
+                "app_name": redact_title(row["app_name"] or ""),
+                "window_title": redact_title(row["window_title"] or ""),
+                "text": text,
+            })
             if len(out) >= 20:
                 break
         return out

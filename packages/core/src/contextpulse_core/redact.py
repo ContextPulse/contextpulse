@@ -100,7 +100,18 @@ _PATTERNS: list[tuple[re.Pattern, str]] = [
 
     # Generic "password", "secret", "token", "api_key" followed by value
     (re.compile(r"(?i)(?:password|passwd|pwd|secret|token|api[_-]?key)\s*[:=]\s*\S{6,}"), "[REDACTED:CREDENTIAL]"),
+]
 
+# Whole-token shapes run FIRST. A JWT or licence key is a long run of random
+# base64url, and random base64url eventually contains the start of another
+# rule's shape: "_zsk-" lets the sk- API-key rule (whose lookbehind treats "_"
+# as a boundary) claim the tail of a licence key's signature, and "AKIA" or
+# "ghp_" can sit inside one too. Whichever rule runs first wins the span, and
+# the loser's head is left in plain text. Found 2026-11-28: 81 of 270,000
+# redactions of generated licence keys left the head of the key behind,
+# labelled API_KEY. A rule that matches the WHOLE token must claim it before
+# any rule that matches a piece.
+_PATTERNS[:0] = [
     # JWT tokens (eyJ base64...). The per-segment floor is 8, not 20: what
     # makes this pattern specific is the SHAPE -- three dot-separated base64url
     # runs, two of them opening with `eyJ` (base64url for `{"`) -- and not the
@@ -125,7 +136,9 @@ _PATTERNS: list[tuple[re.Pattern, str]] = [
     # so a three-segment token keeps its JWT label.
     (re.compile(r"eyJ[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{86}={0,2}(?![A-Za-z0-9_=-])"),
      "[REDACTED:CP_LICENSE_KEY]"),
+]
 
+_PATTERNS += [
     # Credit card numbers live in _VALIDATED_PATTERNS below -- shape alone is
     # not enough to call a digit run a card.
 

@@ -98,6 +98,13 @@ ENV_READ_ALLOWLIST: dict[str, set[str]] = {
         "CONTEXTPULSE_WHISPER_THREADS",
         "CONTEXTPULSE_OCR_THREADS",
     },
+    # Per-SESSION switches read from the hook's own environment (one Claude Code
+    # session off, or force on for a headless live check). The persistent
+    # tunables are config.json keys (auto_context_*), read through config.get.
+    "packages/core/src/contextpulse_core/auto_context.py": {
+        "CONTEXTPULSE_AUTO_CONTEXT",
+        "CONTEXTPULSE_AUTO_CONTEXT_FORCE",
+    },
     "packages/core/src/contextpulse_core/probe.py": {
         "CONTEXTPULSE_ACTIVITY_DB",
         "CONTEXTPULSE_PROBE_DB",

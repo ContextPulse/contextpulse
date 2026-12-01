@@ -465,7 +465,7 @@ class TestRunTrayLoop:
         # Break the keep-alive loop after one iteration by simulating an
         # intentional quit (the line under regression test, _tray_start =
         # time.time(), runs BEFORE tray.run() each iteration).
-        def _quit_after_run():
+        def _quit_after_run(*args, **kwargs):  # run(setup=...)
             daemon._running = False
         mock_tray.run.side_effect = _quit_after_run
 

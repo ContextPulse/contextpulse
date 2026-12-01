@@ -7,6 +7,113 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-11-29
+
+### Added
+
+- Auto-context, on by default: a Claude Code hook that adds a short block to
+  the session without the agent having to ask. At session start it carries up
+  to 8 distilled facts about the project you are working in; with each prompt,
+  the window you were last in (and up to 700 characters of its on-screen text
+  if it was captured in the last 10 minutes), plus the last 15 minutes of that
+  project's window titles, dictations and copies. Capped at 600 tokens (plus
+  450 for facts at session start), never repeating a line in a session,
+  redacted and blocklist-filtered, and skipped if it takes more than 1.5
+  seconds. The Windows installer registers it (task "Tell Claude Code sessions
+  what you are working on", ticked; untick it, or install with
+  `/MERGETASKS="!autocontext"`, to leave it out). To turn it off later, run
+  `ContextPulseCLI.exe -m contextpulse_core.auto_context uninstall`; later
+  upgrades respect that, and the uninstaller removes the hook. See the README
+  "Auto-context" section and `packages/core/AUTO_CONTEXT.md`.
+- Streaming voice dictation (beta): while the hotkey is held, each phrase is
+  transcribed in the background, so only the last phrase is left at release.
+  The text still pastes once, on release. `voice_streaming: false` turns it
+  off. An opt-in live preview shows the text as it arrives.
+- Voice edit (beta, free for everyone during the beta): select text, hold
+  `ctrl+alt+shift+space`, say what to change ("make this shorter", "make it
+  formal"), release. The rewrite replaces the selection; in a terminal it is
+  typed at the cursor and Enter is never sent. Nothing is pasted when no text
+  is selected, the model call fails, or the instruction or the selection
+  matches a secret pattern; the overlay says which. Set `voice_edit_hotkey` to
+  `""` to turn it off.
+- `ContextPulseCLI.exe --transcribe <file.wav>` transcribes a WAV with the
+  local voice model, so the model can be checked without a microphone.
+- `voice_keep_audio: N` keeps the audio of the next N dictations under
+  `%APPDATA%/ContextPulse/voice/audio_samples` for model testing. Default 0.
+- The installer shows a page before it installs saying what ContextPulse
+  captures (screen, clipboard, keyboard/mouse activity, stored on this PC),
+  that it adds the auto-context hook to Claude Code by default and how to turn
+  it off, that dictation is beta, and how to pause capture or quit.
+
+### Changed
+
+- The MCP server serves seven core tools by default: `facts_about`,
+  `context_at`, `search_history`, `get_screen_text`, `get_screenshot`,
+  `memory_store` and `memory_recall`. Set `tool_profile` to `full` (config or
+  `CONTEXTPULSE_TOOL_PROFILE`) for all 37, as every earlier release served.
+- `search_history` also searches clipboard copies, dictations and typing
+  corrections (`sources=all|screen,clipboard,voice,touch`), on redacted text.
+- `memory_recall` takes `key=` as before, or `query=` for hybrid keyword and
+  semantic search (Pro, like `memory_search`).
+- Voice AI cleanup is on by default and needs no API key: it runs through
+  the Claude Code CLI whenever one is on the PATH. If that CLI is signed out
+  or cannot run, the call fails and nothing is sent; there is no fallback to
+  an API key. With no CLI on the PATH it uses an API key if one is set. With
+  neither, rule-based cleanup is used. A dictation matching a secret pattern
+  is still never sent. Turn it off with
+  `voice_always_use_llm: false` or the Settings checkbox.
+- Whisper detects the spoken language on the first clip and reuses it for the
+  rest of the run, unless `voice_language` names one.
+
+### Fixed: fresh installs
+
+A clean-machine install test (`.github/workflows/install-smoke.yml`) found
+these; the development machine hid them.
+
+- Facts reach a session even when the activity store is missing or broken,
+  as it is on a fresh install before the daemon's first write.
+- A Windows build missing its Tcl/Tk data is refused at build time. One built
+  on a newer Python installed cleanly and then could not start.
+- Dictation on a fresh install loaded the model and never transcribed, because
+  PyAV 19 rejects an argument faster-whisper passes. Dictation audio is now
+  decoded in-process.
+- The Windows installer build is pinned to exact dependency versions
+  (`constraints-windows-build.txt`), so a new upstream release cannot change
+  what ships.
+- Uninstalling ContextPulse removes the auto-context hook. Before, Claude Code
+  tried to run the deleted program on every prompt.
+- The installed app no longer flashes a console window at launch.
+- On first run, capture and the tray icon start before the welcome dialog,
+  and the dialog says how to pause or quit. On the first voice start a tray
+  notice says the voice model is downloading, and another says when dictation
+  is ready. Before, the first dictation looked dead while the model downloaded.
+
+### Fixed: voice
+
+- Learned vocabulary entries that rewrote ordinary dictations wrongly are
+  dropped, and harvested context phrases no longer rewrite dictation.
+- Rule-based cleanup collapses stutters and repeated words (keeping real
+  doubles such as "had had"), drops one leading "so" or "okay", and corrects
+  near misses of known terms.
+- Consecutive dictations into one field get one space between them.
+- Repeated phrases that Whisper split with an ellipsis or full stop are removed.
+- The vocabulary prompt is no longer pasted back as dictated text.
+- Dictation text is no longer written to the log.
+- A cached Whisper model loads without contacting huggingface.co.
+- Kept audio samples no longer overwrite each other when two land within one
+  clock tick.
+- `cleanup_applied` on a stored dictation now says whether the model's text
+  was pasted. It used to read true whenever cleanup was attempted, including
+  every failed API call and every Fix-last.
+
+### Fixed: privacy
+
+- Keys that appear in window titles are redacted before storage, and ones
+  stored by earlier versions are redacted on first start.
+- The privacy blocklist checks the app's process name and the text read off
+  the screen, not only the window title.
+- Whole tokens are redacted before rules that match part of one.
+
 ## [0.1.3] - 2026-11-19
 
 ### Fixed

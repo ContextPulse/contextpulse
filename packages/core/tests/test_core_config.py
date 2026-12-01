@@ -688,8 +688,15 @@ class TestDefaultsTable:
         assert len(_DEFAULTS["blocklist_patterns"]) == 14
 
     def test_key_count(self):
-        """29 on this branch - 3 removed + 7 added, + 3 brief-mode keys (voice_brief_*, voice_llm_backend)."""
-        assert len(_DEFAULTS) == 36
+        """29 on this branch - 3 removed + 7 added, + 3 brief-mode keys (voice_brief_*, voice_llm_backend), + voice_edit_hotkey, + ocr_block_markers, + voice_language, + voice_streaming and voice_live_preview, + voice_keep_audio, + tool_profile."""
+        assert len(_DEFAULTS) == 43
+
+    def test_tool_profile_defaults_to_core(self):
+        assert _DEFAULTS["tool_profile"] == "core"
+
+    def test_streaming_on_and_live_preview_off_by_default(self):
+        assert _DEFAULTS["voice_streaming"] is True
+        assert _DEFAULTS["voice_live_preview"] is False
 
     def test_output_dir_is_a_module_constant_not_a_config_key(self):
         from pathlib import Path

@@ -338,3 +338,21 @@ class TestPositioning:
             overlay._root.winfo_pointerxy = MagicMock(return_value=(800, 400))
             overlay._position_near_cursor()
             overlay._root.winfo_pointerxy.assert_called_once()
+
+
+class TestNoticeFitsText:
+    """A notice wider than the default pill must widen it, not be cut off (David, 2026-11-27)."""
+
+    def test_long_notice_widens_window(self, overlay):
+        overlay._container.winfo_reqwidth.return_value = 300
+        overlay._root.winfo_screenwidth.return_value = 1920
+        overlay._show_notice_ui("Voice edit can't replace terminal text")
+        geom = overlay._root.geometry.call_args[0][0]
+        assert geom.startswith("308x36+")
+        assert geom.endswith(f"+{(1920 - 308) // 2}+18")
+
+    def test_short_label_keeps_default_width(self, overlay):
+        overlay._container.winfo_reqwidth.return_value = 90
+        overlay._root.winfo_screenwidth.return_value = 1920
+        overlay._show_ready_ui()
+        assert overlay._root.geometry.call_args[0][0].startswith("160x36+")

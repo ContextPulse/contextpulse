@@ -4,7 +4,7 @@
 
 Free forever (no license required):
   memory_store          — store a key-value memory with tags and TTL
-  memory_recall         — retrieve a memory by key
+  memory_recall         — retrieve a memory by key (its query= search is Pro)
   memory_list           — list memories with optional tag filter
   memory_forget         — delete a memory by key
 
@@ -48,6 +48,19 @@ def _require_starter(func):
     def wrapper(*args, **kwargs):
         return func(*args, **kwargs)
     return wrapper
+
+
+def _pro_required() -> str:
+    """The refusal a free user gets from a Pro memory search, in one place."""
+    tier = get_license_tier()
+    return json.dumps({
+        "error": (
+            "This tool requires a ContextPulse Pro license. "
+            "Starter licenses include memory_store, memory_recall, memory_list, and memory_forget."
+        ),
+        "current_tier": tier or "free",
+        "upgrade_url": "https://contextpulse.ai/pricing",
+    })
 
 
 def _require_pro(func):
@@ -155,14 +168,32 @@ def memory_store(
 
 @mcp_app.tool()
 @_require_starter
-def memory_recall(key: str) -> str:
-    """Retrieve a memory by exact key. Checks hot tier first, then warm tier.
+def memory_recall(key: str = "", query: str = "", limit: int = 10) -> str:
+    """Read a stored memory back: by exact key, or by meaning with query.
 
-    Returns the memory value and metadata, or not-found if missing/expired.
+    key: the exact key used when it was stored (hot tier first, then warm).
+    query: plain words; returns the closest memories, ranked by keyword and
+    semantic similarity together (falls back to keyword-only if the embedding
+    model is not loaded). Searching by query needs ContextPulse Pro, as
+    memory_search does. Give key or query, not both.
 
     Args:
         key: The exact key used when the memory was stored
+        query: What the memory is about, in plain words (Pro)
+        limit: Most results for a query (1-50, default 10)
     """
+    key, query = (key or "").strip(), (query or "").strip()
+    if bool(key) == bool(query):
+        return json.dumps({"found": False, "error": "give exactly one of key or query"})
+    if query:
+        if not has_pro_access():
+            return _pro_required()
+        limit = max(1, min(limit, 50))
+        results = _get_store().hybrid_search(query, limit=limit)
+        return json.dumps(
+            {"count": len(results), "results": _scrub(results), "query": query, "mode": "hybrid"},
+            default=str,
+        )
     store = _get_store()
     result = store.recall(key)
     if result is None:

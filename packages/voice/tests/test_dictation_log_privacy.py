@@ -95,14 +95,17 @@ class TestTranscriberLog:
         assert "cr=1.3" in info, "per-segment scores are the reason the line exists"
         assert f"{len(text)} chars" in info, "length replaces the words"
 
-    def test_degenerate_warning_keeps_a_redacted_preview(self, caplog):
+    def test_degenerate_warning_logs_the_length_never_the_words(self, caplog):
+        # 2026-11-28: the preview used to log 120 redacted chars; redaction
+        # catches secrets, not the dictation itself, so now only the length.
         looping = f"{SECRET}, {SECRET}, {SECRET}, Shading, Shading, Shading"
         result = _transcribe([_segment(looping, compression_ratio=18.6)], caplog)
 
         assert result == ""
         warnings = _messages(caplog, logging.WARNING)
         assert "18.6" in warnings
-        assert "Shading" in warnings, "the repetition preview is the diagnostic"
+        assert f"discarded {len(looping)} chars" in warnings
+        assert "Shading" not in warnings
         assert SECRET not in warnings
         assert "zqdictneedle" not in warnings
 

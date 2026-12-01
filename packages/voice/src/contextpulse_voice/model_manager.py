@@ -22,8 +22,13 @@ def get_model_path(model_size: str = "base") -> str:
     For frozen EXE, downloads to %APPDATA%/ContextPulse/voice/models/.
     """
     if not getattr(sys, "frozen", False):
-        # Development mode — let faster-whisper use its default cache
-        return model_size
+        # Development mode: use the HuggingFace cache. Hand faster-whisper the cached
+        # folder when there is one, because given a bare size name it asks huggingface.co
+        # for the model revision on every start (95 requests in the daemon logs, model on
+        # disk every time, counted 2026-11-26). The README promises no network traffic
+        # until an opt-in feature is switched on.
+        cached = _cached_dev_model(model_size)
+        return cached if cached is not None else model_size
 
     # Frozen EXE mode — manage our own model directory
     model_dir = MODEL_DIR / f"faster-whisper-{model_size}"
@@ -37,6 +42,41 @@ def get_model_path(model_size: str = "base") -> str:
     logger.info("Downloading Whisper '%s' model to %s ...", model_size, model_dir)
     _download_model(model_size, model_dir)
     return str(model_dir)
+
+
+def model_needs_download(model_size: str) -> bool:
+    """Whether get_model_path(model_size) would have to download, answered without a network call.
+
+    The daemon asks this before voice starts so the user is told about a download
+    that can take minutes, instead of a first dictation that silently does nothing.
+    """
+    if not getattr(sys, "frozen", False):
+        return _cached_dev_model(model_size) is None
+    return not (MODEL_DIR / f"faster-whisper-{model_size}" / "model.bin").exists()
+
+
+def _cached_dev_model(model_size: str) -> str | None:
+    """Return the cached faster-whisper snapshot folder for model_size, without any network call.
+
+    Returns None when the model is not cached (or the snapshot lacks model.bin), so the
+    caller falls back to the size name and faster-whisper downloads it on first run.
+    """
+    from huggingface_hub import snapshot_download
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    try:
+        folder = snapshot_download(
+            repo_id=f"Systran/faster-whisper-{model_size}",
+            local_files_only=True,
+        )
+    except LocalEntryNotFoundError:
+        return None
+    # snapshot_download returns a snapshot folder without checking its files.
+    if not (Path(folder) / "model.bin").is_file():
+        logger.info("Cached snapshot %s has no model.bin; letting faster-whisper fetch it", folder)
+        return None
+    logger.info("Model found in HuggingFace cache at %s", folder)
+    return folder
 
 
 def _download_model(model_size: str, target_dir: Path) -> None:

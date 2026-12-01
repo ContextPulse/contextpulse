@@ -14,7 +14,8 @@ from contextpulse_core.config import ACTIVITY_DB_PATH
 from contextpulse_core.redact import redact_sensitive
 from mcp.server.fastmcp import FastMCP
 
-from contextpulse_voice.config import get_voice_config, has_api_key
+from contextpulse_voice.config import get_api_key, get_voice_config
+from contextpulse_voice.llm_backend import resolve_backend
 
 logger = logging.getLogger(__name__)
 
@@ -116,25 +117,25 @@ def _diagnose_llm_cleanup_gap(llm_cleanups: int, total: int) -> str | None:
     """
     if total == 0 or llm_cleanups > 0:
         return None
-    if not has_api_key():
-        return (
-            "LLM cleanup: NOT CONFIGURED -- no Anthropic API key is set "
-            "(voice_anthropic_api_key in config.json, or ANTHROPIC_API_KEY "
-            "env var). Corrections cannot be learned from these dictations "
-            "until an API key is configured."
-        )
     cfg = get_voice_config()
+    if resolve_backend(cfg.get("llm_backend", "auto"), get_api_key()) is None:
+        return (
+            "LLM cleanup: NOT CONFIGURED -- no Claude Code CLI on PATH and no "
+            "Anthropic API key (voice_anthropic_api_key in config.json, or "
+            "ANTHROPIC_API_KEY env var). Corrections cannot be learned from "
+            "these dictations until one of them is available."
+        )
     if not cfg.get("always_use_llm"):
         return (
-            "LLM cleanup: has an API key but is DISABLED "
+            "LLM cleanup: a model route is available but cleanup is DISABLED "
             "(voice_always_use_llm=false in config.json). Basic rule-based "
             "cleanup ran instead; corrections cannot be learned until this "
             "is enabled."
         )
     return (
         "LLM cleanup: configured and enabled, but none applied in this "
-        "window -- check logs for cleanup failures (clean_with_llm fails "
-        "closed to the original text on any API error)."
+        "window -- check logs for cleanup failures (cleanup falls back "
+        "to the rule-based text on any model error or timeout)."
     )
 
 

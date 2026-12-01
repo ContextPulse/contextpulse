@@ -116,7 +116,7 @@ class TestGetVoiceStats:
         conn.close()
 
         with patch("contextpulse_voice.mcp_server._DB_PATH", db_path), \
-             patch("contextpulse_voice.mcp_server.has_api_key", return_value=False):
+             patch("contextpulse_voice.mcp_server.resolve_backend", return_value=None):
             result = get_voice_stats(hours=24)
 
         assert "LLM cleanups: 0" in result
@@ -153,7 +153,7 @@ class TestGetVoiceStats:
         conn.close()
 
         with patch("contextpulse_voice.mcp_server._DB_PATH", db_path), \
-             patch("contextpulse_voice.mcp_server.has_api_key", return_value=True), \
+             patch("contextpulse_voice.mcp_server.resolve_backend", return_value="api"), \
              patch(
                  "contextpulse_voice.mcp_server.get_voice_config",
                  return_value={"always_use_llm": False},
@@ -245,7 +245,7 @@ class TestLearnFromSession:
 
         from contextpulse_voice.mcp_server import learn_from_session
         with patch("contextpulse_voice.mcp_server._DB_PATH", db_path), \
-             patch("contextpulse_voice.mcp_server.has_api_key", return_value=False), \
+             patch("contextpulse_voice.mcp_server.resolve_backend", return_value=None), \
              patch("contextpulse_voice.session_learner.learn_from_transcription_history", return_value=[]):
             result = learn_from_session(hours=24)
 
@@ -282,7 +282,7 @@ class TestLearnFromSession:
 
         from contextpulse_voice.mcp_server import learn_from_session
         with patch("contextpulse_voice.mcp_server._DB_PATH", db_path), \
-             patch("contextpulse_voice.mcp_server.has_api_key", return_value=True), \
+             patch("contextpulse_voice.mcp_server.resolve_backend", return_value="api"), \
              patch(
                  "contextpulse_voice.mcp_server.get_voice_config",
                  return_value={"always_use_llm": False},
@@ -326,7 +326,7 @@ class TestLearnFromSession:
 
         from contextpulse_voice.mcp_server import learn_from_session
         with patch("contextpulse_voice.mcp_server._DB_PATH", db_path), \
-             patch("contextpulse_voice.mcp_server.has_api_key", return_value=True), \
+             patch("contextpulse_voice.mcp_server.resolve_backend", return_value="api"), \
              patch(
                  "contextpulse_voice.mcp_server.get_voice_config",
                  return_value={"always_use_llm": True},

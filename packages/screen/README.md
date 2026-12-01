@@ -7,7 +7,7 @@ ContextPulse Sight runs as a background daemon, continuously capturing your desk
 ## Install
 
 ```bash
-pip install contextpulse-sight
+pip install -e packages/screen   # from a clone of this repository; not published on PyPI
 ```
 
 ## Quick Start

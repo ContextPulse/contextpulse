@@ -85,6 +85,37 @@ def test_licence_key_redacted_in_common_surroundings(wrap):
     assert CONTROL_WORD in cleaned
 
 
+def _payload_b64() -> str:
+    body = json.dumps({"email": "zq.buyer@example.invalid", "features": ["sight", "voice"],
+                       "tier": "pro", "ts": 1_795_861_535}, separators=(",", ":")).encode()
+    return _b64(body)
+
+
+# A real Ed25519 signature is 64 random bytes, so its 86 base64url characters
+# can contain the start of another secret's shape. Found 2026-11-28 by searching
+# 30,000 generated keys: 81 of 270,000 redactions left the key's head behind,
+# because a signature holding "_zsk-" let the sk- API-key rule (its lookbehind
+# treats "_" as a boundary) claim the tail before the licence-key rule ran. The
+# redactor does not check signatures, so each case below builds the signature
+# deterministically around the colliding run instead of waiting for a random
+# key to hit it.
+@pytest.mark.parametrize("inner", [
+    "_zsk-" + "uSvuhN1Sg_3z2Kr8IhkErBVNx",          # the run the search found
+    "-sk-ant-" + "a1B2c3D4e5F6g7H8i9J0",             # Anthropic prefix after "-"
+    "AKIA" + "ABCDEFGHIJKLMNOP",                     # AWS access key id
+    "ghp_" + "a1" * 18,                              # GitHub token
+])
+def test_licence_key_whose_signature_holds_another_secret_shape_is_redacted_whole(inner):
+    sig = ("PdIyW0AH" + inner + "x" * 86)[:86]
+    assert len(sig) == 86
+    key = f"{_payload_b64()}.{sig}"
+    for wrap in ("{k}", "{k}.", "'{k}'", "key={k}\n"):
+        cleaned = redact_sensitive(f"{CONTROL_WORD} " + wrap.format(k=key))
+        assert LABEL in cleaned, (wrap, cleaned)
+        assert key[:12] not in cleaned and key[-12:] not in cleaned, (wrap, cleaned)
+        assert CONTROL_WORD in cleaned
+
+
 def test_bare_paste_of_only_the_key_is_redacted():
     """What the clipboard actually holds at activation: the key and nothing else."""
     key, _ = _make_key()

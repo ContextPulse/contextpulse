@@ -2,13 +2,24 @@
 
 ## 1. Stop the daemon
 
-```bash
-# If running as a foreground process, press Ctrl+C.
-# If running in the background:
-python -m contextpulse_core.daemon --stop
+If it is running in a terminal, press Ctrl+C. Otherwise, right-click the ContextPulse tray icon and
+choose **Quit**.
+
+The daemon has no `--stop` flag. Running `python -m contextpulse_core.daemon` with any flag it does
+not know starts a second daemon, which exits at once if one is already running.
+
+If the tray icon is gone, end the process. On Windows, in PowerShell:
+
+```powershell
+Get-CimInstance Win32_Process |
+  Where-Object { $_.CommandLine -match 'contextpulse_core\.(daemon|mcp_unified)' } |
+  ForEach-Object { Stop-Process -Id $_.ProcessId }
 ```
 
-On Windows, you can also end the process from Task Manager (look for `python.exe` or `pythonw.exe` running `contextpulse_core.daemon`).
+Or use Task Manager: look for `python.exe` or `pythonw.exe` running `contextpulse_core.daemon`.
+
+If you set up a scheduled task or watchdog that restarts ContextPulse, remove it first (step 2), or
+it starts the daemon again.
 
 ## 2. Remove scheduled tasks (if configured)
 

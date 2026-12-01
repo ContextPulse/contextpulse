@@ -191,3 +191,38 @@ class TestSharedClipboardGate:
     )
     def test_gate(self, env, expected):
         assert _may_touch_shared_clipboard(env) is expected
+
+
+# -- No console window from the windowed installed build ----------------------
+# ContextPulse.exe is a windowed (console=False) PyInstaller exe. A console
+# program it starts without CREATE_NO_WINDOW opens a visible console window, so
+# the zombie scan flashed a PowerShell window on every launch and every login.
+
+
+def _capture_run(monkeypatch):
+    import subprocess
+
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    return calls
+
+
+def test_zombie_scan_opens_no_console_window(provider, monkeypatch):
+    import subprocess
+
+    calls = _capture_run(monkeypatch)
+    provider.find_contextpulse_processes(exclude_pid=1)
+    assert calls and calls[0].get("creationflags", 0) & subprocess.CREATE_NO_WINDOW
+
+
+def test_kill_process_opens_no_console_window(provider, monkeypatch):
+    import subprocess
+
+    calls = _capture_run(monkeypatch)
+    provider.kill_process(123)
+    assert calls and calls[0].get("creationflags", 0) & subprocess.CREATE_NO_WINDOW

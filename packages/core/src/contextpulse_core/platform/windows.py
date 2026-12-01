@@ -330,6 +330,7 @@ class WindowsPlatformProvider(PlatformProvider):
                  "| Where-Object { $_.CommandLine -like '*contextpulse*' } "
                  "| Select-Object -ExpandProperty ProcessId"],
                 capture_output=True, text=True, timeout=10,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             for line in result.stdout.strip().splitlines():
                 line = line.strip()
@@ -348,6 +349,7 @@ class WindowsPlatformProvider(PlatformProvider):
             subprocess.run(
                 ["taskkill", "/F", "/PID", str(pid)],
                 capture_output=True, timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             return True
         except Exception:

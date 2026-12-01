@@ -65,6 +65,67 @@ def _split_camel_to_phrase(name: str) -> str | None:
     return phrase
 
 
+def projects_root() -> Path:
+    """The folder holding the project folders (~/Projects)."""
+    return Path.home() / "Projects"
+
+
+def project_names(root: Path | None = None) -> list[str]:
+    """CamelCase project directory names under *root* (default projects_root()).
+
+    Names David chose, unlike harvested phrases; the near-miss matcher uses
+    these and not the rest of the context vocabulary.
+    """
+    root = root or projects_root()
+    try:
+        dirs = [d.name for d in root.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    except OSError:
+        return []
+    # Letters and digits only: "MyApp-wt" and "AB-wt-fix" are worktrees, and
+    # one such name was replacing ordinary words on his history.
+    return sorted(n for n in dirs if _PLAIN_NAME.match(n) and _split_camel_to_phrase(n))
+
+
+_PLAIN_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")
+_scan_keys_cache: frozenset[str] | None = None
+_scan_keys_stamp: float | None = None
+
+
+def _context_file_mtime() -> float:
+    try:
+        return CONTEXT_VOCAB_FILE.stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _scan_names() -> frozenset[str]:
+    return frozenset(build_context_vocabulary())
+
+
+def scanned_keys() -> frozenset[str]:
+    """Keys the directory/skills scan produces (names David chose), cached.
+
+    Keyed on the context vocabulary file's modification time: a rebuild in
+    any process (the MCP server runs its own) rewrites that file, and the
+    next paste here rescans (~0.2 s) and sees the new project. Otherwise the
+    paste path never waits on the scan.
+    """
+    global _scan_keys_cache, _scan_keys_stamp
+    stamp = _context_file_mtime()
+    if _scan_keys_cache is None or stamp != _scan_keys_stamp:
+        _scan_keys_stamp = stamp
+        try:
+            _scan_keys_cache = _scan_names()
+        except (OSError, ValueError) as exc:
+            # A file that is not UTF-8 raises UnicodeDecodeError (a
+            # ValueError). Apply no context entries rather than fail every
+            # paste; the near-miss matcher still knows the project names.
+            logger.warning("Context vocabulary scan failed (%s); context entries "
+                           "not applied until the next rebuild", type(exc).__name__)
+            _scan_keys_cache = frozenset()
+    return _scan_keys_cache
+
+
 def is_safe_harvested_phrase(phrase: str) -> bool:
     """Guard for OCR/clipboard-harvested phrases before they enter the vocabulary.
 
@@ -247,7 +308,8 @@ def merge_terms_to_context_vocab(terms: list[dict]) -> int:
         if not key or not value or key in existing:
             continue
         if not is_safe_harvested_phrase(key):
-            logger.info("Rejected unsafe harvested phrase: %r -> %r", key, value)
+            # Screen or clipboard text: log its size, never the words.
+            logger.info("Rejected unsafe harvested phrase (%d words)", len(key.split()))
             continue
         existing[key] = value
         added += 1
@@ -314,7 +376,9 @@ def rebuild_context_vocabulary(
     Returns:
         The number of entries written.
     """
+    global _scan_keys_cache, _scan_keys_stamp
     vocab = build_context_vocabulary(projects_root)
+    scanned = frozenset(vocab)
 
     if preserve_existing:
         merged = get_context_entries()
@@ -328,6 +392,9 @@ def rebuild_context_vocabulary(
         json.dumps(vocab, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
+    if projects_root is None:
+        # This process already holds the scan; stamp it with the file just written.
+        _scan_keys_cache, _scan_keys_stamp = scanned, _context_file_mtime()
     logger.info("Wrote %d context vocabulary entries to %s", len(vocab), CONTEXT_VOCAB_FILE)
     return len(vocab)
 

@@ -31,9 +31,52 @@ def mark_first_run_complete() -> None:
     FIRST_RUN_MARKER.touch()
 
 
+def auto_context_notice(settings_path: Path | None = None) -> str:
+    """Say whether the Claude Code auto-context hook is on and how to change it.
+
+    The installer registers the hook by default, so the welcome dialog is where a
+    new user learns it is on and how to turn it off. Returns "" if the status
+    cannot be read, so a broken settings file never blocks the dialog.
+    """
+    try:
+        from contextpulse_core import auto_context
+
+        path = settings_path or auto_context.claude_settings_path()
+        on = auto_context.installed(path)
+        cli = auto_context.cli_invocation()
+    except Exception:  # noqa: BLE001 - a status line must never stop first run
+        logger.exception("Could not read the auto-context status for the welcome dialog")
+        return ""
+    if on:
+        return (
+            "Claude Code auto-context is on: with each prompt, a short redacted block\n"
+            "of what you are working on goes to your AI provider. To turn it off, run\n"
+            f"{cli} uninstall"
+        )
+    return f"Claude Code auto-context is off on this PC. To turn it on, run\n{cli} install"
+
+
+def network_notice() -> str:
+    """Say everything that leaves this PC, as README.md and SECURITY.md list it.
+
+    Pinned by tests/test_what_leaves_this_pc.py, which also checks the brief
+    and edit hotkeys named here against the shipped defaults.
+    """
+    return (
+        "What leaves this PC: model downloads (the speech model, and the two files of\n"
+        "the embedding model on first memory use), which carry no data of yours; and\n"
+        "text sent to a Claude model by voice AI cleanup, Fix-last (Ctrl+Shift+Space),\n"
+        "voice brief (Ctrl+Alt+Space)"
+        " and voice edit (Ctrl+Alt+Shift+Space), all on by default, plus the vocabulary\n"
+        "learner (only with an API key) and the fact consolidator (only when run or\n"
+        "scheduled). When Claude Code's auto-context hook is on, Claude Code sends\n"
+        "its short redacted block to Anthropic with each prompt."
+    )
+
+
 def show_welcome_dialog() -> None:
     """Show a welcome dialog for first-time users with hotkey reference."""
-    dlg = gui_theme.create_dialog("ContextPulse — Welcome", width=500, height=470)
+    dlg = gui_theme.create_dialog("ContextPulse — Welcome", width=520, height=820)
 
     frame = tk.Frame(dlg, bg=gui_theme.BG, padx=30, pady=20)
     frame.pack(fill="both", expand=True)
@@ -97,6 +140,42 @@ def show_welcome_dialog() -> None:
         "or run  contextpulse --setup claude-code",
         font=("Segoe UI", 9), fg=gui_theme.TEXT,
     ).pack(pady=(0, 8))
+
+    # Capture is already running behind this dialog. Voice dictation is not
+    # until its speech model has downloaded, which can take minutes on the
+    # first start; say so here, where a new user is looking, so the first
+    # dictation does not look dead. The tray notice says when it is ready.
+    # Plain disclosure, because capture started before this dialog opened and
+    # the installer's pages do not mention it: what is captured, where it
+    # stays, and the two ways to stop it, named as the tray menu names them.
+    gui_theme.make_label(
+        frame,
+        "Capture is already running: your screen, clipboard and keyboard/mouse\n"
+        "activity, stored on this PC. To pause screen capture: Ctrl+Shift+P, or\n"
+        "the tray icon > Pause Capture. To stop everything: tray icon > Quit.",
+        font=("Segoe UI", 9, "bold"), fg=gui_theme.TEXT,
+    ).pack(pady=(0, 8))
+
+    gui_theme.make_label(
+        frame,
+        "If voice dictation needs its speech model, it downloads now;\n"
+        "a tray notice says when it is ready.",
+        font=("Segoe UI", 9), fg=gui_theme.TEXT_MUTED,
+    ).pack(pady=(0, 8))
+
+    gui_theme.make_label(
+        frame, network_notice(),
+        font=("Segoe UI", 9), fg=gui_theme.TEXT,
+        wraplength=460, justify="left",
+    ).pack(pady=(0, 8))
+
+    ac_notice = auto_context_notice()
+    if ac_notice:
+        gui_theme.make_label(
+            frame, ac_notice,
+            font=("Segoe UI", 9), fg=gui_theme.TEXT,
+            wraplength=460, justify="left",
+        ).pack(pady=(0, 8))
 
     def copy_mcp_config():
         """Put the Claude Code snippet on the clipboard, token included.

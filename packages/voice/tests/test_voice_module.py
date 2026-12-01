@@ -7,6 +7,8 @@ from unittest.mock import MagicMock, patch
 import contextpulse_voice.voice_module as voice_module_mod
 import pytest
 from contextpulse_core.spine import ContextEvent, EventType, Modality
+from contextpulse_voice.cleanup import CleanupOutcome
+from contextpulse_voice.llm_backend import LLMResult
 
 
 class TestVoiceModuleLifecycle:
@@ -133,7 +135,7 @@ class TestVoiceModuleTranscription:
         module, received = module_with_mocks
         with patch("contextpulse_voice.voice_module.paste_text") as mock_paste:
             mock_paste.return_value = (time.time(), "abc123")
-            with patch("contextpulse_voice.voice_module.has_api_key", return_value=False):
+            with patch("contextpulse_voice.voice_module.resolve_backend", return_value=None):
                 module._transcribe_and_paste(b"fake_wav", "code.exe", "test.py")
 
         # Should have emitted a TRANSCRIPTION event
@@ -168,12 +170,12 @@ class TestVoiceModuleTranscription:
         module._emit = tracking_emit
 
         with patch("contextpulse_voice.voice_module.paste_text") as mock_paste:
-            def record_paste(_text):
+            def record_paste(_text, **_kw):
                 call_order.append("paste")
                 return (time.time(), "abc123")
 
             mock_paste.side_effect = record_paste
-            with patch("contextpulse_voice.voice_module.has_api_key", return_value=False):
+            with patch("contextpulse_voice.voice_module.resolve_backend", return_value=None):
                 module._transcribe_and_paste(b"fake_wav", "code.exe", "test.py")
 
         assert call_order == ["emit", "paste"], (
@@ -189,70 +191,100 @@ class TestVoiceModuleTranscription:
     def test_always_use_llm_is_read_per_dictation_not_cached(self, module_with_mocks):
         """T18: the AI-cleanup checkbox must not be a placebo until restart.
 
-        VoiceModule.__init__ used to cache `self._always_use_llm` from
-        get_voice_config(), so ticking "Always use AI cleanup" in Settings
-        changed config.json, changed nothing in the running daemon, and said
-        nothing about it -- the module is constructed once at startup and
-        lives for the life of the process.
-
-        This drives ONE module instance through two dictations with the
-        config answering differently in between, which is the only shape that
-        can tell a live read from a cached one: a test that constructs a
-        second module would pass against the cached version too.
+        Drives ONE module instance through two dictations with the config
+        answering differently in between -- the only shape that can tell a
+        live read from a cached one.
         """
         module, _ = module_with_mocks
         cfg_mock = voice_module_mod.get_voice_config  # the active patch
-        base_cfg = dict(cfg_mock.return_value)
+        base_cfg = {**cfg_mock.return_value, "llm_backend": "auto"}
 
         seen: list[bool] = []
 
-        def _record_clean(text, use_llm=False, profile_context=None):
+        def _record(text, *, use_llm, profile_context="", backend="auto", api_key=""):
             seen.append(use_llm)
-            return text
+            return CleanupOutcome(text=text, llm_ok=use_llm)
 
         with patch("contextpulse_voice.voice_module.paste_text") as mock_paste, \
-             patch("contextpulse_voice.voice_module.has_api_key", return_value=True), \
-             patch("contextpulse_voice.voice_module.clean", side_effect=_record_clean):
+             patch("contextpulse_voice.voice_module.resolve_backend", return_value="claude-cli"), \
+             patch("contextpulse_voice.voice_module.clean_dictation", side_effect=_record):
             mock_paste.return_value = (time.time(), "abc123")
-
-            # Distinct audio per call: _transcribe_and_paste hashes the wav
-            # bytes and skips a repeat, so passing the same buffer twice
-            # would silently drop the second dictation and leave this test
-            # asserting on one sample.
+            # Distinct audio per call: a repeated buffer is skipped by hash.
             cfg_mock.return_value = {**base_cfg, "always_use_llm": False}
             module._transcribe_and_paste(b"fake_wav_one", "code.exe", "test.py")
-
             cfg_mock.return_value = {**base_cfg, "always_use_llm": True}
             module._transcribe_and_paste(b"fake_wav_two", "code.exe", "test.py")
 
         assert seen == [False, True], (
-            f"clean() saw use_llm={seen}; the second dictation on the SAME module "
-            "instance must take the LLM branch after the setting changes"
+            f"clean_dictation saw use_llm={seen}; the second dictation on the SAME "
+            "module instance must take the LLM branch after the setting changes"
         )
 
-    def test_always_use_llm_still_requires_an_api_key(self, module_with_mocks):
-        """Negative control for the test above.
+    def test_cleanup_runs_with_no_api_key_when_the_cli_is_available(self, module_with_mocks):
+        """The voice tier's promise: AI cleanup with no API key.
 
-        Reading the flag live must not have dropped the has_api_key() guard --
-        otherwise the LLM branch fires with no key and every dictation fails.
+        No key anywhere, a Claude Code CLI on PATH: the model route is the CLI,
+        the dictation is cleaned, and the event says the model's text pasted.
         """
-        module, _ = module_with_mocks
+        module, received = module_with_mocks
         cfg_mock = voice_module_mod.get_voice_config
-        cfg_mock.return_value = {**cfg_mock.return_value, "always_use_llm": True}
+        cfg_mock.return_value = {**cfg_mock.return_value, "always_use_llm": True,
+                                 "llm_backend": "auto"}
+        calls: list[dict] = []
 
-        seen: list[bool] = []
-
-        def _record_clean(text, use_llm=False, profile_context=None):
-            seen.append(use_llm)
-            return text
+        def fake_complete(system, user, **kw):
+            calls.append(kw)
+            return LLMResult(ok=True, text="Hello, world.", backend="claude-cli")
 
         with patch("contextpulse_voice.voice_module.paste_text") as mock_paste, \
-             patch("contextpulse_voice.voice_module.has_api_key", return_value=False), \
-             patch("contextpulse_voice.voice_module.clean", side_effect=_record_clean):
+             patch("contextpulse_voice.voice_module.get_api_key", return_value=""), \
+             patch("contextpulse_voice.llm_backend.find_claude", return_value="C:/fake/claude.exe"), \
+             patch("contextpulse_voice.cleanup.complete", side_effect=fake_complete):
             mock_paste.return_value = (time.time(), "abc123")
-            module._transcribe_and_paste(b"fake_wav", "code.exe", "test.py")
+            module._transcribe_and_paste(b"fake_wav_cli", "code.exe", "test.py")
 
-        assert seen == [False], f"LLM branch taken with no API key: {seen}"
+        assert len(calls) == 1 and calls[0]["backend"] == "auto" and calls[0]["api_key"] == ""
+        mock_paste.assert_called_once_with("Hello, world.", join_previous=True)
+        evt = [e for e in received if e.event_type == EventType.TRANSCRIPTION][0]
+        assert evt.payload["cleanup_applied"] is True
+
+    def test_no_route_means_no_model_call_and_honest_flag(self, module_with_mocks):
+        """No CLI and no key: rule-based text pastes, no 'cleaning' flash, flag False."""
+        module, received = module_with_mocks
+        cfg_mock = voice_module_mod.get_voice_config
+        cfg_mock.return_value = {**cfg_mock.return_value, "always_use_llm": True,
+                                 "llm_backend": "auto"}
+        module._overlay = MagicMock()
+        with patch("contextpulse_voice.voice_module.paste_text") as mock_paste, \
+             patch("contextpulse_voice.voice_module.resolve_backend", return_value=None), \
+             patch("contextpulse_voice.cleanup.complete") as mock_complete:
+            mock_paste.return_value = (time.time(), "abc123")
+            module._transcribe_and_paste(b"fake_wav_none", "code.exe", "test.py")
+
+        mock_complete.assert_not_called()
+        module._overlay.show_cleaning.assert_not_called()
+        mock_paste.assert_called_once_with("Hello world.", join_previous=True)
+        evt = [e for e in received if e.event_type == EventType.TRANSCRIPTION][0]
+        assert evt.payload["cleanup_applied"] is False
+
+    def test_failed_model_call_records_cleanup_not_applied(self, module_with_mocks):
+        """The old flag recorded True whenever cleanup was attempted, including
+        on every API failure. It must say whether the model's text pasted."""
+        module, received = module_with_mocks
+        cfg_mock = voice_module_mod.get_voice_config
+        cfg_mock.return_value = {**cfg_mock.return_value, "always_use_llm": True,
+                                 "llm_backend": "auto"}
+        with patch("contextpulse_voice.voice_module.paste_text") as mock_paste, \
+             patch("contextpulse_voice.voice_module.resolve_backend", return_value="api"), \
+             patch("contextpulse_voice.cleanup.complete",
+                   return_value=LLMResult(ok=False, text="", backend="api",
+                                          error="api BadRequestError")):
+            mock_paste.return_value = (time.time(), "abc123")
+            module._transcribe_and_paste(b"fake_wav_fail", "code.exe", "test.py")
+
+        mock_paste.assert_called_once_with("Hello world.", join_previous=True)
+        evt = [e for e in received if e.event_type == EventType.TRANSCRIPTION][0]
+        assert evt.payload["cleanup_applied"] is False
 
     def test_short_transcription_skipped(self, module_with_mocks):
         module, received = module_with_mocks

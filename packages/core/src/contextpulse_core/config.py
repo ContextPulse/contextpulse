@@ -118,6 +118,17 @@ _DEFAULTS: dict = {
         "Windows Security",
         "Authenticator", "Two-Factor", "2FA", "Verification code",
     ],
+    # Text markers checked against what OCR read off a frame, before it is
+    # stored: password-manager web-vault hosts, as a browser's address bar
+    # shows them. A match drops the frame's text and image.
+    "ocr_block_markers": [
+        "1password.com", "1password.ca", "1password.eu",
+        "vault.bitwarden.com", "vault.bitwarden.eu",
+        "lastpass.com/vault",
+        "keepersecurity.com/vault", "keepersecurity.eu/vault",
+        "pass.proton.me", "passwords.google.com",
+        "app.nordpass.com", "online.roboform.com",
+    ],
     "blocklist_file": "",         # path to blocklist file
     "always_both_apps": ["thinkorswim.exe"],
 
@@ -143,11 +154,29 @@ _DEFAULTS: dict = {
     # keeps the probe as the live provider until the save-gated cut-over.
     "knowledge_enabled": False,
 
+    # MCP tool profile: "core" serves the seven tools an agent needs (facts_about,
+    # context_at, search_history, get_screen_text, get_screenshot, memory_store,
+    # memory_recall); "full" serves every tool, as releases up to 0.1.3 did.
+    "tool_profile": "core",
+
     # Voice — dictation settings
     "voice_hotkey": "ctrl+space",
     "voice_fix_hotkey": "ctrl+shift+space",
     "voice_whisper_model": "small",    # base | small | medium | large
-    "voice_always_use_llm": False,
+    # Whisper language. "" = detect on the first clip, then reuse it (saves
+    # ~0.75 s a clip); "auto" = detect every clip; or a code such as "en".
+    "voice_language": "",
+    "voice_always_use_llm": True,     # AI cleanup: Claude Code CLI, else API key, else off
+    # Streaming: transcribe each phrase in the background while the hotkey is
+    # held, so only the last phrase is left at release. The text still pastes
+    # once, on release. False = transcribe the whole clip after release.
+    "voice_streaming": True,
+    # Live preview (needs streaming): the overlay shows the words while you
+    # speak. The target app still gets the text only on release.
+    "voice_live_preview": False,
+    # Model testing: keep the audio of the next N dictations in
+    # %APPDATA%/ContextPulse/voice/audio_samples. 0 = never.
+    "voice_keep_audio": 0,
     "voice_anthropic_api_key": "",
     # Brief mode: a third hold-to-talk hotkey that turns a dictation into a
     # brief for an agent. Template: brief | reply | verbatim. Backend:
@@ -155,6 +184,8 @@ _DEFAULTS: dict = {
     "voice_brief_hotkey": "ctrl+alt+space",
     "voice_brief_template": "brief",
     "voice_llm_backend": "auto",
+    # Voice edit (free during the dictation beta): select text, hold this, say "make this shorter". Empty = off.
+    "voice_edit_hotkey": "ctrl+alt+shift+space",
 
     # Touch — typing/mouse event shaping. Declared here (not in
     # contextpulse_touch.config) so the Settings dialog and get_touch_config()
@@ -188,11 +219,16 @@ _ENV_MAP: dict[str, str] = {
     "voice_hotkey": "CONTEXTPULSE_VOICE_HOTKEY",
     "voice_fix_hotkey": "CONTEXTPULSE_VOICE_FIX_HOTKEY",
     "voice_whisper_model": "CONTEXTPULSE_VOICE_MODEL",
+    "voice_language": "CONTEXTPULSE_VOICE_LANGUAGE",
     "voice_always_use_llm": "CONTEXTPULSE_VOICE_ALWAYS_LLM",
+    "voice_streaming": "CONTEXTPULSE_VOICE_STREAMING",
+    "voice_live_preview": "CONTEXTPULSE_VOICE_LIVE_PREVIEW",
     "voice_brief_hotkey": "CONTEXTPULSE_VOICE_BRIEF_HOTKEY",
     "voice_brief_template": "CONTEXTPULSE_VOICE_BRIEF_TEMPLATE",
     "voice_llm_backend": "CONTEXTPULSE_VOICE_LLM_BACKEND",
+    "voice_edit_hotkey": "CONTEXTPULSE_VOICE_EDIT_HOTKEY",
     "knowledge_enabled": "CONTEXTPULSE_KNOWLEDGE_ENABLED",
+    "tool_profile": "CONTEXTPULSE_TOOL_PROFILE",
     "clipboard_enabled": "CONTEXTPULSE_CLIPBOARD_ENABLED",
     "touch_burst_timeout": "CONTEXTPULSE_TOUCH_BURST_TIMEOUT",
     "touch_correction_window": "CONTEXTPULSE_TOUCH_CORRECTION_WINDOW",

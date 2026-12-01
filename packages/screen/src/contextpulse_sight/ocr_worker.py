@@ -28,6 +28,7 @@ from PIL import Image
 from contextpulse_sight.activity import ActivityDB
 from contextpulse_sight.buffer import RollingBuffer
 from contextpulse_sight.classifier import classify_and_extract
+from contextpulse_sight.privacy import content_block_reason, is_app_blocked, is_title_blocked
 from contextpulse_sight.redact import redact_sensitive
 
 logger = logging.getLogger("contextpulse.sight.ocr_worker")
@@ -120,6 +121,29 @@ class OCRWorker:
             except Exception:
                 logger.debug("OCR processing failed for %s", frame_path, exc_info=True)
 
+    @staticmethod
+    def _block_reason(text: str, app_name: str, window_title: str) -> str | None:
+        """Why this frame must not be stored, or None. Never names the text itself."""
+        if app_name and is_app_blocked(app_name):
+            return "app"
+        if window_title and (window_title == "[BLOCKED]" or is_title_blocked(window_title)):
+            return "title"
+        marker = content_block_reason(text)
+        return f"content:{marker}" if marker else None
+
+    def _withhold(self, frame_path: Path, row_id: int, reason: str) -> None:
+        """Drop a blocked frame: no text anywhere, image and sidecar deleted, row marked."""
+        for path in (frame_path, frame_path.with_suffix(".txt")):
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.warning("Could not delete blocked frame file %s", path.name)
+        try:
+            self._activity_db.mark_blocked(row_id)
+        except Exception:
+            logger.exception("Could not mark activity row %s blocked", row_id)
+        logger.info("Frame withheld by privacy blocklist (%s): %s", reason, frame_path.name)
+
     def _process(
         self,
         frame_path: Path,
@@ -148,6 +172,16 @@ class OCRWorker:
         result = classify_and_extract(img)
         if native_img is None:
             img.close()  # Release file handle before potential deletion
+
+        # Decide on what was CAPTURED, before anything is written: the title
+        # check ran on the foreground window when the cycle started, and never
+        # sees a browser tab showing a password vault, a second monitor, or a
+        # password-manager process whose window title names nothing sensitive
+        # (cp-capture-blocklist-title-only-ocr).
+        reason = self._block_reason(result.get("text") or "", app_name, window_title)
+        if reason:
+            self._withhold(frame_path, row_id, reason)
+            return
 
         has_text = result.get("text") and result.get("chars", 0) > 0
         is_text_heavy = result["type"] == "text" and result["text"]

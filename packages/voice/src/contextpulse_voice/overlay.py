@@ -16,6 +16,12 @@ FRAME_COUNT = 16
 FRAME_DELAY_MS = 80  # ~12.5 fps
 ICON_SIZE = 28
 
+# Live preview box (voice_live_preview): fixed size, so it never jumps about.
+PREVIEW_WIDTH = 460
+PREVIEW_LINES = 3
+PREVIEW_MAX_CHARS = 320   # older text scrolls off the front
+PREVIEW_GAP = 4           # pixels between the box and the pill below it
+
 
 def _create_recording_frame(size: int, phase: float) -> Image.Image:
     """Create one frame of the animated recording icon."""
@@ -134,6 +140,12 @@ class RecordingOverlay:
         self._recording_frames: list[ImageTk.PhotoImage] = []
         self._ready_frame: ImageTk.PhotoImage | None = None
         self._hide_after_id: str | None = None  # Track pending hide timer
+        # Live preview: a second borderless window above the pill, built on
+        # first use. _preview_shown is what is on screen, so an update that
+        # only moves the unfinished tail rewrites the tail alone.
+        self._preview_win = None
+        self._preview_text = None
+        self._preview_shown: tuple[str, str] = ("", "")
         self._ready_event = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
@@ -191,6 +203,17 @@ class RecordingOverlay:
         except Exception:
             logger.debug("Overlay failed to initialize")
             self._ready_event.set()
+
+    def _set_text(self, text: str, fg: str) -> None:
+        """Set the label and widen the pill to fit it, so a notice is never cut off."""
+        self._text_label.configure(text=text, fg=fg)
+        self._root.update_idletasks()
+        w = max(160, int(self._container.winfo_reqwidth()) + 8)
+        h = 36
+        x = (int(self._root.winfo_screenwidth()) - w) // 2
+        self._root.geometry(f"{w}x{h}+{x}+18")
+        if getattr(self, "_preview_win", None) is not None and self._preview_shown != ("", ""):
+            self._place_preview()
 
     def _animate(self) -> None:
         """Advance to next animation frame."""
@@ -269,9 +292,10 @@ class RecordingOverlay:
 
     def _show_recording_ui(self) -> None:
         self._cancel_pending_hide()
+        self._hide_preview()
         self._frame_idx = 0
         self._icon_label.configure(image=self._recording_frames[0])
-        self._text_label.configure(text="Recording...", fg="#ef4444")
+        self._set_text("Recording...", "#ef4444")
         self._animating = True
         self._position_near_cursor()
         self._root.deiconify()
@@ -289,7 +313,7 @@ class RecordingOverlay:
     def _show_transcribing_ui(self) -> None:
         self._animating = False
         self._icon_label.configure(image=self._ready_frame)
-        self._text_label.configure(text="Transcribing...", fg="#facc15")
+        self._set_text("Transcribing...", "#facc15")
         self._root.deiconify()
         self._visible = True
 
@@ -304,7 +328,7 @@ class RecordingOverlay:
     def _show_cleaning_ui(self) -> None:
         self._animating = False
         self._icon_label.configure(image=self._ready_frame)
-        self._text_label.configure(text="Cleaning up...", fg="#60a5fa")
+        self._set_text("Cleaning up...", "#60a5fa")
         self._root.deiconify()
         self._visible = True
 
@@ -320,9 +344,44 @@ class RecordingOverlay:
     def _show_briefing_ui(self) -> None:
         self._animating = False
         self._icon_label.configure(image=self._ready_frame)
-        self._text_label.configure(text="Briefing...", fg="#c084fc")
+        self._set_text("Briefing...", "#c084fc")
         self._root.deiconify()
         self._visible = True
+
+    def show_editing(self) -> None:
+        """Voice edit is waiting on the model to rewrite the selection."""
+        if self._root is None:
+            return
+        try:
+            self._root.after(0, self._show_editing_ui)
+        except Exception:
+            pass
+
+    def _show_editing_ui(self) -> None:
+        self._animating = False
+        self._icon_label.configure(image=self._ready_frame)
+        self._set_text("Editing...", "#f59e0b")
+        self._root.deiconify()
+        self._visible = True
+
+    def show_notice(self, message: str) -> None:
+        """A short message the user must read: why nothing was pasted."""
+        if self._root is None:
+            return
+        try:
+            self._root.after(0, self._show_notice_ui, message)
+        except Exception:
+            pass
+
+    def _show_notice_ui(self, message: str) -> None:
+        self._animating = False
+        self._cancel_pending_hide()
+        self._icon_label.configure(image=self._ready_frame)
+        self._hide_preview()
+        self._set_text(message, "#ef4444")
+        self._root.deiconify()
+        self._visible = True
+        self._hide_after_id = self._root.after(4000, self.hide)
 
     def show_ready(self) -> None:
         if self._root is None:
@@ -335,7 +394,8 @@ class RecordingOverlay:
     def _show_ready_ui(self) -> None:
         self._animating = False
         self._icon_label.configure(image=self._ready_frame)
-        self._text_label.configure(text="Ready", fg="#4ade80")
+        self._hide_preview()
+        self._set_text("Ready", "#4ade80")
         self._root.deiconify()
         self._visible = True
         self._hide_after_id = self._root.after(1500, self.hide)
@@ -362,11 +422,102 @@ class RecordingOverlay:
         self._icon_label.configure(image=self._ready_frame)
         # Says "saved" because it is true: the transcription event is emitted
         # before the paste, so the text is in the DB and reachable over MCP.
-        self._text_label.configure(text="Paste blocked - saved", fg="#ef4444")
+        self._hide_preview()
+        self._set_text("Paste blocked - saved", "#ef4444")
         self._root.deiconify()
         self._visible = True
         # Longer than "Ready" (1.5s): this one the user has to actually read.
         self._hide_after_id = self._root.after(4000, self.hide)
+
+    # ── Live preview ────────────────────────────────────────────────
+
+    def show_preview(self, committed: str, tail: str) -> None:
+        """Show the words so far: *committed* (final) then *tail* (may still change).
+
+        Called from the streaming threads; the drawing happens on the Tk thread.
+        Display only: nothing here reaches the target app.
+        """
+        if self._root is None:
+            return
+        try:
+            self._root.after(0, self._show_preview_ui, committed, tail)
+        except Exception:
+            pass
+
+    def _ensure_preview(self) -> None:
+        if self._preview_win is not None:
+            return
+        win = tk.Toplevel(self._root)
+        win.overrideredirect(True)
+        win.attributes("-topmost", True)
+        win.attributes("-alpha", 0.85)
+        win.configure(bg="#1a1a2e")
+        text = tk.Text(
+            win, width=1, height=PREVIEW_LINES, wrap="word", bd=0, highlightthickness=0,
+            padx=8, pady=6, bg="#1a1a2e", fg="#f1f5f9", font=("Segoe UI", 10),
+            cursor="arrow", takefocus=0,
+        )
+        text.tag_configure("tail", foreground="#94a3b8")
+        text.pack(fill="both", expand=True)
+        text.configure(state="disabled")
+        win.withdraw()
+        self._preview_win = win
+        self._preview_text = text
+
+    @staticmethod
+    def _clip(committed: str, tail: str) -> tuple[str, str]:
+        """Keep the last PREVIEW_MAX_CHARS, cutting the front at a word."""
+        total = len(committed) + (1 if committed and tail else 0) + len(tail)
+        over = total - PREVIEW_MAX_CHARS
+        if over <= 0:
+            return committed, tail
+        if over < len(committed):
+            cut = committed[over:]
+            cut = cut[cut.find(" ") + 1:] if " " in cut else cut
+            return "…" + cut, tail
+        cut = tail[max(0, over - len(committed)):]
+        return "", "…" + (cut[cut.find(" ") + 1:] if " " in cut else cut)
+
+    def _show_preview_ui(self, committed: str, tail: str) -> None:
+        committed, tail = self._clip(" ".join(committed.split()), " ".join(tail.split()))
+        if (committed, tail) == self._preview_shown:
+            return
+        self._ensure_preview()
+        t = self._preview_text
+        t.configure(state="normal")
+        if self._preview_shown != ("", "") and committed == self._preview_shown[0]:
+            # Only the unfinished tail moved: rewrite it and nothing else.
+            t.delete("tail_start", "end")
+        else:
+            t.delete("1.0", "end")
+            t.insert("end", committed + (" " if committed else ""))
+            t.mark_set("tail_start", "end-1c")
+            t.mark_gravity("tail_start", "left")
+        t.insert("end", tail, ("tail",))
+        t.see("end")
+        t.configure(state="disabled")
+        self._preview_shown = (committed, tail)
+        self._place_preview()
+        self._preview_win.deiconify()
+
+    def _place_preview(self) -> None:
+        """Sit the box just above the pill, centred on it."""
+        try:
+            self._root.update_idletasks()
+            px, py = int(self._root.winfo_x()), int(self._root.winfo_y())
+            pw = int(self._root.winfo_width())
+            self._preview_win.update_idletasks()
+            h = int(self._preview_win.winfo_reqheight())
+            x = px + pw // 2 - PREVIEW_WIDTH // 2
+            y = max(0, py - h - PREVIEW_GAP)
+            self._preview_win.geometry(f"{PREVIEW_WIDTH}x{h}+{x}+{y}")
+        except Exception:
+            logger.debug("Preview positioning failed", exc_info=True)
+
+    def _hide_preview(self) -> None:
+        self._preview_shown = ("", "")
+        if getattr(self, "_preview_win", None) is not None:
+            self._preview_win.withdraw()
 
     def hide(self) -> None:
         if self._root is None:
@@ -378,5 +529,6 @@ class RecordingOverlay:
 
     def _hide_ui(self) -> None:
         self._animating = False
+        self._hide_preview()
         self._root.withdraw()
         self._visible = False
