@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Jerard Ventures LLC
 """Keep the audio of the next N dictations, on this PC only, for model testing.
 
 Off unless ``voice_keep_audio`` is above 0. The count is a budget, not a

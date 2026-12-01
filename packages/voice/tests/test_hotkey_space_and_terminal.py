@@ -124,6 +124,7 @@ def test_pynput_internals_the_filter_relies_on_still_exist(monkeypatch):
     )
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="the hotkey suppressor is a Windows keyboard hook")
 def test_voice_module_listener_gets_the_suppressor(vm):  # noqa: F811
     with (
         patch("contextpulse_voice.voice_module.kb.Listener") as listener_cls,

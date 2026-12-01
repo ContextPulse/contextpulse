@@ -26,6 +26,19 @@ CFG = {
 EDIT_KEYS = (kb.Key.ctrl_l, kb.Key.alt_l, kb.Key.shift_l, kb.Key.space)
 
 
+@pytest.fixture(autouse=True)
+def not_in_a_terminal(monkeypatch):
+    """Pin the focused window to a non-terminal app.
+
+    The real check reads the foreground window. On a CI runner that window is
+    the console running the tests, so every edit took the terminal branch and
+    nothing was copied (11 failures on GitHub Actions, 2026-11-30).
+    """
+    import contextpulse_voice.voice_module as vmod
+
+    monkeypatch.setattr(vmod, "focused_is_terminal", lambda: False)
+
+
 @pytest.fixture
 def vm():
     with patch("contextpulse_voice.voice_module.get_voice_config", return_value=dict(CFG)), \

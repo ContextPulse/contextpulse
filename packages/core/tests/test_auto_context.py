@@ -585,6 +585,7 @@ def _hook_process(tmp_path: Path, payload: dict, db_dir: Path) -> subprocess.Com
     )
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="runs the hook the way the Windows install does")
 def test_real_hook_process_injects_current_screen(tmp_path, isolated_config):  # noqa: F811
     db_dir = tmp_path / "shots"
     db_dir.mkdir()
@@ -604,6 +605,7 @@ def test_real_hook_process_injects_current_screen(tmp_path, isolated_config):  #
     assert json.loads(log.read_text(encoding="utf-8").splitlines()[-1])["outcome"] == "injected"
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="runs the hook the way the Windows install does")
 def test_real_hook_process_fails_open_on_garbage(tmp_path, isolated_config):  # noqa: F811
     db_dir = tmp_path / "shots"
     db_dir.mkdir()

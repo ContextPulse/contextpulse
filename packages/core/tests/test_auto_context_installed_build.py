@@ -20,6 +20,11 @@ import pytest
 from contextpulse_core import auto_context as ac
 from contextpulse_core import daemon as d
 
+pytestmark = pytest.mark.skipif(
+    sys.platform != "win32", reason="the hook command is built for the Windows install layout"
+)
+
+
 APP = r"C:\Program Files\ContextPulse"
 
 
