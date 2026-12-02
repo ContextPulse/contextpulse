@@ -154,6 +154,12 @@ _DEFAULTS: dict = {
     # keeps the probe as the live provider until the save-gated cut-over.
     "knowledge_enabled": False,
 
+    # Fact distillation schedule, in whole hours (0 = off, the default). When
+    # on, the daemon runs the fact consolidator a few minutes after it is
+    # switched on and then every N hours; each pass sends captured screen text
+    # to a Claude model, so it stays off until the person turns it on.
+    "facts_schedule_hours": 0,
+
     # MCP tool profile: "core" serves the seven tools an agent needs (facts_about,
     # context_at, search_history, get_screen_text, get_screenshot, memory_store,
     # memory_recall); "full" serves every tool, as releases up to 0.1.3 did.
@@ -228,6 +234,7 @@ _ENV_MAP: dict[str, str] = {
     "voice_llm_backend": "CONTEXTPULSE_VOICE_LLM_BACKEND",
     "voice_edit_hotkey": "CONTEXTPULSE_VOICE_EDIT_HOTKEY",
     "knowledge_enabled": "CONTEXTPULSE_KNOWLEDGE_ENABLED",
+    "facts_schedule_hours": "CONTEXTPULSE_FACTS_SCHEDULE_HOURS",
     "tool_profile": "CONTEXTPULSE_TOOL_PROFILE",
     "clipboard_enabled": "CONTEXTPULSE_CLIPBOARD_ENABLED",
     "touch_burst_timeout": "CONTEXTPULSE_TOUCH_BURST_TIMEOUT",
@@ -254,6 +261,7 @@ _CLAMPS: dict[str, tuple[float | None, float | None]] = {
     "event_movement_threshold": (50, None),
     "event_idle_threshold": (5, None),
     "activity_max_age": (0, None),
+    "facts_schedule_hours": (0, 24),
     # 16..16384 px. These were left out on the grounds that
     # contextpulse_sight.config never clamped them either -- but the clamp
     # table is also the only place a value gets COERCED, so leaving them out

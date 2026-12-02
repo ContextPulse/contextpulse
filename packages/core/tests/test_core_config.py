@@ -688,8 +688,8 @@ class TestDefaultsTable:
         assert len(_DEFAULTS["blocklist_patterns"]) == 14
 
     def test_key_count(self):
-        """29 on this branch - 3 removed + 7 added, + 3 brief-mode keys (voice_brief_*, voice_llm_backend), + voice_edit_hotkey, + ocr_block_markers, + voice_language, + voice_streaming and voice_live_preview, + voice_keep_audio, + tool_profile."""
-        assert len(_DEFAULTS) == 43
+        """29 on this branch - 3 removed + 7 added, + 3 brief-mode keys (voice_brief_*, voice_llm_backend), + voice_edit_hotkey, + ocr_block_markers, + voice_language, + voice_streaming and voice_live_preview, + voice_keep_audio, + tool_profile, + facts_schedule_hours."""
+        assert len(_DEFAULTS) == 44
 
     def test_tool_profile_defaults_to_core(self):
         assert _DEFAULTS["tool_profile"] == "core"

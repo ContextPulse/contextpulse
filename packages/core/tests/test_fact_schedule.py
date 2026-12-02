@@ -1,0 +1,258 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copyright (C) 2026 Jerard Ventures LLC
+"""The installed daemon distils facts on a schedule only when the person opts in.
+
+cp-first-answer-has-no-facts: an installed ContextPulse carries the consolidator
+(f9bb693, 4969976) but nothing ran it, so facts_about/context_at stayed raw on
+every stranger's machine. The schedule is OFF by default because a pass sends
+screen text to a Claude model; turning it on is the person's choice, and the
+network notice already says "the fact consolidator (only when run or scheduled)".
+
+conftest.py mocks tkinter / pystray / windll before the daemon import.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import pytest
+from contextpulse_core import config as cfg
+from contextpulse_core import fact_schedule as fs
+from contextpulse_core.daemon import CONSOLIDATOR_MODULE
+
+H = 3600.0
+
+
+# -- default and config ------------------------------------------------------
+
+
+def test_schedule_is_off_by_default() -> None:
+    assert cfg._DEFAULTS[fs.CONFIG_KEY] == 0
+
+
+def test_hours_are_clamped_to_a_day(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cfg, "CONFIG_FILE", tmp_path / "config.json")
+    cfg.clear_config_cache()
+    (tmp_path / "config.json").write_text(json.dumps({fs.CONFIG_KEY: 500}), encoding="utf-8")
+    cfg.clear_config_cache()
+    assert cfg.load_config()[fs.CONFIG_KEY] == 24
+    (tmp_path / "config.json").write_text(json.dumps({fs.CONFIG_KEY: -3}), encoding="utf-8")
+    cfg.clear_config_cache()
+    assert cfg.load_config()[fs.CONFIG_KEY] == 0
+    cfg.clear_config_cache()
+
+
+def test_set_hours_writes_only_that_key_and_reads_back(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cfg, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(cfg, "APPDATA_DIR", tmp_path)
+    (tmp_path / "config.json").write_text(json.dumps({"clipboard_enabled": False}), encoding="utf-8")
+    cfg.clear_config_cache()
+    assert fs.set_hours(6) is True
+    on_disk = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert on_disk == {"clipboard_enabled": False, fs.CONFIG_KEY: 6}
+    assert fs.set_hours(0) is True
+    on_disk = json.loads((tmp_path / "config.json").read_text(encoding="utf-8"))
+    assert on_disk == {"clipboard_enabled": False}
+    cfg.clear_config_cache()
+
+
+# -- when a pass is due --------------------------------------------------------
+
+
+def test_never_due_when_off() -> None:
+    assert fs.is_due(now=10 * H, enabled_at=0.0, last_run_at=None, hours=0) is False
+
+
+def test_first_pass_waits_the_first_delay_then_runs() -> None:
+    t0 = 1000.0
+    assert fs.is_due(now=t0 + fs.FIRST_DELAY_S - 1, enabled_at=t0, last_run_at=None, hours=6) is False
+    assert fs.is_due(now=t0 + fs.FIRST_DELAY_S, enabled_at=t0, last_run_at=None, hours=6) is True
+
+
+def test_later_passes_wait_the_interval() -> None:
+    last = 5000.0
+    assert fs.is_due(now=last + 6 * H - 1, enabled_at=0.0, last_run_at=last, hours=6) is False
+    assert fs.is_due(now=last + 6 * H, enabled_at=0.0, last_run_at=last, hours=6) is True
+
+
+# -- the command --------------------------------------------------------------
+
+
+def test_command_from_source_runs_the_module() -> None:
+    cmd = fs.consolidator_command(6, executable="C:/py/python.exe", frozen=False)
+    assert cmd == [str(Path("C:/py/python.exe")), "-m", CONSOLIDATOR_MODULE, "--hours", "6"]
+
+
+def test_command_when_frozen_prefers_the_cli_next_to_the_daemon(tmp_path: Path) -> None:
+    gui = tmp_path / "ContextPulse.exe"
+    cli = tmp_path / "ContextPulseCLI.exe"
+    gui.write_bytes(b"")
+    cli.write_bytes(b"")
+    cmd = fs.consolidator_command(6, executable=str(gui), frozen=True)
+    assert cmd[0] == str(cli)
+    assert cmd[1:] == ["-m", CONSOLIDATOR_MODULE, "--hours", "6"]
+
+
+def test_command_when_frozen_without_a_cli_uses_its_own_exe(tmp_path: Path) -> None:
+    gui = tmp_path / "ContextPulse.exe"
+    gui.write_bytes(b"")
+    assert fs.consolidator_command(6, executable=str(gui), frozen=True)[0] == str(gui)
+
+
+# -- the scheduler itself -------------------------------------------------------
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.t = 0.0
+
+    def __call__(self) -> float:
+        return self.t
+
+
+def _schedule(hours: list[float], runs: list[list[str]], rc: int = 0) -> tuple[fs.FactSchedule, _Clock]:
+    clock = _Clock()
+
+    def run(cmd: list[str]) -> int:
+        runs.append(cmd)
+        return rc
+
+    return fs.FactSchedule(get_hours=lambda: hours[0], run=run, clock=clock), clock
+
+
+def test_off_never_runs() -> None:
+    runs: list[list[str]] = []
+    s, clock = _schedule([0], runs)
+    for _ in range(50):
+        clock.t += H
+        s.tick()
+    assert runs == []
+
+
+def test_on_runs_once_after_delay_then_every_interval() -> None:
+    runs: list[list[str]] = []
+    s, clock = _schedule([6], runs)
+    s.tick()  # enabled now
+    clock.t += fs.FIRST_DELAY_S - 1
+    assert s.tick() is False
+    clock.t += 1
+    assert s.tick() is True
+    assert len(runs) == 1 and runs[0][-2:] == ["--hours", "6"]
+    clock.t += 6 * H - 1
+    assert s.tick() is False
+    clock.t += 1
+    assert s.tick() is True
+    assert len(runs) == 2
+
+
+def test_a_failed_pass_waits_the_interval_instead_of_retrying_every_tick() -> None:
+    runs: list[list[str]] = []
+    s, clock = _schedule([6], runs, rc=1)
+    s.tick()
+    clock.t += fs.FIRST_DELAY_S
+    s.tick()
+    for _ in range(10):
+        clock.t += fs.CHECK_EVERY_S
+        s.tick()
+    assert len(runs) == 1
+
+
+def test_turning_it_off_and_on_restarts_the_first_delay() -> None:
+    runs: list[list[str]] = []
+    hours = [6.0]
+    s, clock = _schedule(hours, runs)
+    s.tick()
+    clock.t += fs.FIRST_DELAY_S
+    s.tick()
+    assert len(runs) == 1
+    hours[0] = 0
+    clock.t += 60
+    s.tick()
+    hours[0] = 6
+    s.tick()
+    clock.t += fs.FIRST_DELAY_S
+    assert s.tick() is True
+    assert len(runs) == 2
+
+
+def test_a_run_that_raises_does_not_kill_the_thread() -> None:
+    clock = _Clock()
+    calls: list[int] = []
+
+    def boom(cmd: list[str]) -> int:
+        calls.append(1)
+        raise OSError("cli vanished")
+
+    s = fs.FactSchedule(get_hours=lambda: 6, run=boom, clock=clock)
+    s.tick()
+    clock.t += fs.FIRST_DELAY_S
+    assert s.tick() is True  # logged, not raised
+    assert calls == [1]
+
+
+def test_the_thread_runs_and_stops_on_its_own_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fs, "CHECK_EVERY_S", 0.01)
+    monkeypatch.setattr(fs, "FIRST_DELAY_S", 0.0)
+    ran = threading.Event()
+
+    def run(cmd: list[str]) -> int:
+        ran.set()
+        return 0
+
+    stop = threading.Event()
+    s = fs.FactSchedule(get_hours=lambda: 6, run=run)
+    t = s.start(stop)
+    assert ran.wait(5), "the schedule thread never ran a pass"
+    stop.set()
+    t.join(5)
+    assert not t.is_alive()
+
+
+# -- daemon wiring ----------------------------------------------------------------
+
+
+def test_tray_toggle_turns_the_schedule_on_and_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    from contextpulse_core import daemon as d
+
+    items: list[tuple] = []
+
+    def fake_item(*args, **kwargs):
+        items.append((args, kwargs))
+        return object()
+
+    monkeypatch.setattr(d.pystray, "MenuItem", fake_item)
+    monkeypatch.setattr(d.pystray, "Menu", MagicMock())
+    hours = [0.0]
+    saved: list[int] = []
+    monkeypatch.setattr(fs, "current_hours", lambda: hours[0])
+
+    def fake_set(v: int) -> bool:
+        saved.append(v)
+        hours[0] = v
+        return True
+
+    monkeypatch.setattr(fs, "set_hours", fake_set)
+    daemon = object.__new__(d.ContextPulseDaemon)
+    daemon._sight_app = None
+    daemon._create_tray_menu()
+    facts = [(a, k) for a, k in items if a and isinstance(a[0], str) and a[0].startswith("Distil facts")]
+    assert len(facts) == 1, [a[0] for a, _ in items if a]
+    args, kwargs = facts[0]
+    assert "sends screen text to Claude" in args[0]
+    assert kwargs["checked"](None) is False
+    args[1]()
+    assert saved == [fs.TRAY_HOURS] and kwargs["checked"](None) is True
+    args[1]()
+    assert saved == [fs.TRAY_HOURS, 0] and kwargs["checked"](None) is False
+
+
+def test_daemon_starts_the_schedule_with_its_stop_event() -> None:
+    import inspect
+
+    from contextpulse_core import daemon as d
+
+    src = inspect.getsource(d.ContextPulseDaemon)
+    assert "FactSchedule().start(self.stop_event)" in src

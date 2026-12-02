@@ -39,8 +39,10 @@ if sys.platform == "darwin":
 else:
     import pystray
 
+from contextpulse_core import fact_schedule
 from contextpulse_core.config import ACTIVITY_DB_PATH as _cfg_activity_db
 from contextpulse_core.config import OUTPUT_DIR as _cfg_output_dir
+from contextpulse_core.fact_schedule import FactSchedule
 from contextpulse_core.first_run import is_first_run, show_welcome_dialog
 from contextpulse_core.license_dialog import show_nag_dialog
 from contextpulse_core.log_rotation import (
@@ -919,6 +921,11 @@ class ContextPulseDaemon:
         from contextpulse_sight.icon import _COLORS
         _WARNING_COLOR = _COLORS.get("dark", {}).get("warning", "#F0B429")
 
+        def _toggle_facts():
+            on = fact_schedule.current_hours() > 0
+            if not fact_schedule.set_hours(0 if on else fact_schedule.TRAY_HOURS):
+                logger.warning("Could not save the fact schedule setting")
+
         def _toggle_sight():
             if self._sight_app:
                 self._sight_app.toggle_pause()
@@ -950,6 +957,11 @@ class ContextPulseDaemon:
                     else ["xdg-open", str(LOG_FILE)] if sys.platform.startswith("linux")
                     else ["notepad", str(LOG_FILE)]
                 ),
+            ),
+            pystray.MenuItem(
+                f"Distil facts every {fact_schedule.TRAY_HOURS} h (sends screen text to Claude)",
+                lambda: _toggle_facts(),
+                checked=lambda _: fact_schedule.current_hours() > 0,
             ),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem(
@@ -1126,6 +1138,11 @@ class ContextPulseDaemon:
             target=self._watchdog_loop, daemon=True
         )
         self._daemon_watchdog_thread.start()
+
+        # Opt-in fact distillation (cp-first-answer-has-no-facts). Off unless
+        # facts_schedule_hours > 0; read every minute, so the tray toggle takes
+        # effect without a restart.
+        self._fact_schedule_thread = FactSchedule().start(self.stop_event)
 
         # First-run welcome. AFTER the modules, the MCP server and the watchdog
         # have started (cp-first-run-dialog-blocks-capture: when it ran first,
@@ -1340,7 +1357,7 @@ def _acquire_single_instance_or_exit() -> object:
 
 
 AUTO_CONTEXT_MODULE = "contextpulse_core.auto_context"
-CONSOLIDATOR_MODULE = "contextpulse_core.probe_consolidator"
+CONSOLIDATOR_MODULE = fact_schedule.CONSOLIDATOR_MODULE
 TRANSCRIBE_FLAG = "--transcribe"  # contextpulse_voice.transcribe_cli.FLAG
 
 
