@@ -34,6 +34,12 @@ VersionInfoVersion={#MyAppVersion}
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
+; Pages that ask nothing are skipped (target fn-cooper-setup-steps). The install
+; is per-user, so there is no folder to choose (/DIR= still sets one for scripted
+; installs); the Ready page only repeated the task choices. The Tasks page is now
+; last, and CurPageChanged below labels its button Install.
+DisableDirPage=yes
+DisableReadyPage=yes
 OutputDir=installer_output
 OutputBaseFilename=ContextPulseSetup-{#MyAppVersion}
 Compression=lzma2/ultra64
@@ -93,6 +99,19 @@ begin
   // The tray daemon and its MCP server child are both ContextPulse.exe.
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im {#MyCliExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  // DisableReadyPage=yes does not relabel the new last page's Next button
+  // (Inno Setup help, DisableReadyPage), so a stranger would not know that
+  // clicking it starts the install. The Finished page keeps its own caption.
+  if CurPageID = wpSelectTasks then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonInstall)
+  else if CurPageID = wpFinished then
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonFinish)
+  else
+    WizardForm.NextButton.Caption := SetupMessage(msgButtonNext);
 end;
 
 function InitializeSetup(): Boolean;

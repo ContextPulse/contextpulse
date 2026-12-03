@@ -150,7 +150,9 @@ function Count-SetupSteps([string]$iss, [string]$signatureStatus) {
     if ($text -match "(?im)^\s*InfoBeforeFile\s*=") { $steps.Add("Information: Next") }
     if ((Directive "DisableDirPage" "auto") -ne "yes") { $steps.Add("Destination: Next") }
     if ((Directive "DisableProgramGroupPage" "auto") -ne "yes") { $steps.Add("Start Menu folder: Next") }
-    if ($text -match "(?im)^\[Tasks\]") { $steps.Add("Tasks: Next") }
+    if ($text -match "(?im)^\[Tasks\]") {
+        if ((Directive "DisableReadyPage" "no") -eq "yes") { $steps.Add("Tasks: Install") } else { $steps.Add("Tasks: Next") }
+    }
     if ((Directive "DisableReadyPage" "no") -ne "yes") { $steps.Add("Ready: Install") }
     if ((Directive "DisableFinishedPage" "no") -ne "yes") { $steps.Add("Finish (launches ContextPulse)") }
     $steps.Add("welcome dialog: Get Started")
