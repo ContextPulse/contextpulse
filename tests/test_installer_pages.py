@@ -58,3 +58,24 @@ def test_tasks_page_button_reads_install() -> None:
     assert "wpSelectTasks" in body
     assert "msgButtonInstall" in body
     assert "wpFinished" in body and "msgButtonFinish" in body
+
+
+def _launch_entry() -> str:
+    run = re.search(r"(?ims)^\[Run\]\s*$(.*?)(?=^\[)", _text())
+    assert run, "installer.iss has no [Run] section"
+    lines = [ln for ln in run.group(1).splitlines() if r'"{app}\{#MyAppExeName}"' in ln]
+    assert len(lines) == 1, lines
+    return lines[0]
+
+
+def test_installer_closes_without_a_finished_page() -> None:
+    assert _directive("DisableFinishedPage") == "yes"
+
+
+def test_installer_still_launches_the_app_without_the_finished_page() -> None:
+    """Inno help, [Run] postinstall: it creates a checkbox on the Setup
+    Completed page. With that page disabled there is no checkbox, so a
+    postinstall launch would never run. The launch must be a plain entry."""
+    flags = re.search(r"Flags:\s*([^;]+)", _launch_entry()).group(1).split()
+    assert "postinstall" not in flags
+    assert {"nowait", "skipifsilent", "runasoriginaluser"} <= set(flags)

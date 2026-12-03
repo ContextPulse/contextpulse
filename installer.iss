@@ -37,9 +37,13 @@ DisableProgramGroupPage=yes
 ; Pages that ask nothing are skipped (target fn-cooper-setup-steps). The install
 ; is per-user, so there is no folder to choose (/DIR= still sets one for scripted
 ; installs); the Ready page only repeated the task choices. The Tasks page is now
-; last, and CurPageChanged below labels its button Install.
+; last, and CurPageChanged below labels its button Install. Setup closes when
+; it finishes and ContextPulse starts itself (see [Run]); its welcome dialog is
+; the "done" a stranger sees. Inno still shows the Finished page if a restart is
+; needed.
 DisableDirPage=yes
 DisableReadyPage=yes
+DisableFinishedPage=yes
 OutputDir=installer_output
 OutputBaseFilename=ContextPulseSetup-{#MyAppVersion}
 Compression=lzma2/ultra64
@@ -89,7 +93,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; Register the auto-context hook in ~/.claude/settings.json. --respect-opt-out: a
 ; user who ran `auto_context uninstall` is not opted back in by an upgrade.
 Filename: "{app}\{#MyCliExeName}"; Parameters: "-m contextpulse_core.auto_context install --yes --respect-opt-out"; StatusMsg: "Adding auto-context to Claude Code..."; Flags: runhidden waituntilterminated; Tasks: autocontext
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(MyAppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent
+; Start ContextPulse once installed. Not `postinstall`: that flag is a checkbox
+; on the Finished page, which is disabled, so the entry would never run.
+; skipifsilent keeps scripted installs unchanged.
+Filename: "{app}\{#MyAppExeName}"; StatusMsg: "Starting ContextPulse..."; Flags: nowait skipifsilent runasoriginaluser
 
 [Code]
 procedure StopRunningCopies();
