@@ -49,6 +49,22 @@ PY="$REPO_ROOT/.venv/Scripts/python.exe"
 [ -x "$PY" ] || PY="$REPO_ROOT/.venv/bin/python"
 [ -x "$PY" ] || PY="python"
 
+# A linked git worktree has no .venv of its own, and the python found instead
+# imports the packages installed from the main checkout, so the root tests ran
+# against the wrong code (2026-12-02 and 12-03: ModuleNotFoundError for a
+# module that existed only on the worktree's branch). Put this checkout's
+# package sources first on PYTHONPATH. The main checkout and CI are unchanged.
+if [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
+    SEP=":"; command -v cygpath >/dev/null 2>&1 && SEP=";"
+    WT_SRC=""
+    for d in "$REPO_ROOT"/packages/*/src; do
+        [ -d "$d" ] || continue
+        command -v cygpath >/dev/null 2>&1 && d="$(cygpath -w "$d")"
+        WT_SRC="${WT_SRC:+$WT_SRC$SEP}$d"
+    done
+    export PYTHONPATH="$WT_SRC${PYTHONPATH:+$SEP$PYTHONPATH}"
+fi
+
 MODE="full"
 case "${1:-}" in
     --fast) MODE="fast" ;;
