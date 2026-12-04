@@ -50,6 +50,18 @@ class TestVocabularyBridge:
         result = bridge.add_correction("existing", "new_value")
         assert result is False  # User vocab takes priority
 
+    @pytest.mark.parametrize("original,corrected", [
+        (".", "/files/assets"),             # a fragment from his real file, 2026-11-29
+        ("sales planning", "SalesPlanning"),  # a phrase merely run together
+    ])
+    def test_junk_the_voice_loader_would_refuse_is_not_stored(self, tmp_path, monkeypatch, original, corrected):
+        from contextpulse_voice import context_vocab
+        monkeypatch.setattr(context_vocab, "project_names", lambda root=None: ["ContextPulse"])
+        learned_file = tmp_path / "voice" / "vocabulary_learned.json"
+        bridge = VocabularyBridge(learned_file=learned_file)
+        assert bridge.add_correction(original, corrected) is False
+        assert not learned_file.exists()
+
     def test_get_recent_corrections(self, tmp_path):
         learned_file = tmp_path / "voice" / "vocabulary_learned.json"
         bridge = VocabularyBridge(learned_file=learned_file)

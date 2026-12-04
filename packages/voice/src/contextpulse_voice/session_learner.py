@@ -23,6 +23,7 @@ from pathlib import Path
 from contextpulse_core.redact import redact_sensitive
 
 from contextpulse_voice.config import LEARNED_VOCAB_FILE, VOICE_DATA_DIR
+from contextpulse_voice.vocabulary import learnable
 
 logger = logging.getLogger(__name__)
 
@@ -158,10 +159,14 @@ def _write_learned(corrections: list[dict]) -> None:
             encoding="utf-8",
         )
 
-    # Merge new corrections (don't overwrite existing)
+    # Merge new corrections (don't overwrite existing). Only what the loader
+    # would apply is written (cp-learner-writes-junk-vocab).
+    allowed = learnable({i["original"]: i["corrected"] for i in corrections})
     added = 0
     for item in corrections:
         key = item["original"]
+        if key not in allowed:
+            continue
         # Same refusal as touch's VocabularyBridge: a vocabulary entry is a
         # word pair and a word can be a whole token. Dropped rather than
         # stored-redacted -- an entry keyed on "[redacted:...]" matches nothing.

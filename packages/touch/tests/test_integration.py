@@ -385,18 +385,18 @@ class TestVocabularyBridgeConcurrent:
         learned_file.write_text("NOT JSON {{{", encoding="utf-8")
 
         bridge = VocabularyBridge(learned_file=learned_file)
-        result = bridge.add_correction("word", "Corrected")
+        result = bridge.add_correction("wurd", "word")
         assert result is True
         # File should now be valid
         data = json.loads(learned_file.read_text(encoding="utf-8"))
-        assert data["word"] == "Corrected"
+        assert data["wurd"] == "word"
 
     def test_bridge_get_recent_with_limit(self, tmp_path):
         """get_recent_corrections respects limit parameter."""
         learned_file = tmp_path / "voice" / "vocabulary_learned.json"
         bridge = VocabularyBridge(learned_file=learned_file)
         for i in range(10):
-            bridge.add_correction(f"word_{i}", f"Correct_{i}")
+            bridge.add_correction(f"recieve_{i}", f"receive_{i}")
         result = bridge.get_recent_corrections(limit=5)
         assert len(result) == 5
 

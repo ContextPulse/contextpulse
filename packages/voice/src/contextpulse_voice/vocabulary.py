@@ -217,6 +217,43 @@ def usable_learned(learned: dict[str, str], attested: set[str]) -> dict[str, str
     return out
 
 
+def _user_vocab_values() -> set[str]:
+    """Values of the user's own vocabulary.json: the names he chose himself."""
+    if not VOCAB_FILE.exists():
+        return set(_DEFAULT_VOCABULARY.values())
+    try:
+        data = json.loads(VOCAB_FILE.read_text(encoding="utf-8-sig"))
+    except (json.JSONDecodeError, OSError) as exc:
+        logger.warning("Failed to read vocabulary.json for the learn filter (%s)", exc)
+        return set(_DEFAULT_VOCABULARY.values())
+    if not isinstance(data, dict):
+        return set(_DEFAULT_VOCABULARY.values())
+    return {v for v in data.values() if isinstance(v, str)}
+
+
+def learnable(entries: dict[str, str], attested: set[str] | None = None) -> dict[str, str]:
+    """The new learned entries worth writing to vocabulary_learned.json.
+
+    Every learner (analyzer, session learner, cross-modal miner, typed
+    corrections) calls this before it writes. It is the same rule the loader
+    applies (usable_learned), so a learner can no longer store an entry the
+    loader would refuse to apply: on his file (2026-11-29) 33 of 42 learned
+    entries were such junk, among them "." -> "/files/assets".
+    ``attested`` defaults to the values of his own vocabulary.json, as the
+    loader uses.
+    """
+    if not entries:
+        return {}
+    if attested is None:
+        attested = _user_vocab_values()
+    kept = usable_learned(entries, attested)
+    dropped = len(entries) - len(kept)
+    if dropped:
+        # Counts, not words: a learned pair is text he dictated or typed.
+        logger.info("Learn filter: kept %d, refused %d unusable entries", len(kept), dropped)
+    return kept
+
+
 def _compile_patterns(vocab: dict[str, str]) -> list[tuple[re.Pattern[str], str]]:
     """Pre-compile word-boundary regex patterns for each vocabulary entry."""
     patterns: list[tuple[re.Pattern[str], str]] = []

@@ -24,8 +24,10 @@ class TestWriteLearnedSurvivesBom:
         monkeypatch.setattr(session_learner, "LEARNED_VOCAB_FILE", learned_file)
         monkeypatch.setattr(session_learner, "VOICE_DATA_DIR", tmp_path)
 
-        session_learner._write_learned([{"original": "new term", "corrected": "NewTerm", "count": 3}])
+        # A spelling fix: a bare run-together join ("new term" -> "NewTerm") is
+        # refused at write time since cp-learner-writes-junk-vocab.
+        session_learner._write_learned([{"original": "akme ventures", "corrected": "Acme Ventures", "count": 3}])
 
         data = json.loads(learned_file.read_text(encoding="utf-8"))
         assert data.get("existing") == "Existing", "BOM'd pre-existing entry must survive the merge"
-        assert data.get("new term") == "NewTerm"
+        assert data.get("akme ventures") == "Acme Ventures"

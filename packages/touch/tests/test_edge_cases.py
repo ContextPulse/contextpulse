@@ -151,8 +151,10 @@ class TestVocabularyBridgeEdgeCases:
     def test_very_long_correction(self, tmp_path):
         learned_file = tmp_path / "voice" / "vocabulary_learned.json"
         bridge = VocabularyBridge(learned_file=learned_file)
-        long_word = "a" * 500
-        result = bridge.add_correction(long_word, "short")
+        # A long real-word pair: the learn filter refuses a value sharing
+        # too few letters with its key (cp-learner-writes-junk-vocab).
+        long_word = "a" * 499 + "b"
+        result = bridge.add_correction(long_word, "a" * 500)
         assert result is True
 
     def test_special_chars_in_correction(self, tmp_path):

@@ -21,6 +21,7 @@ from contextpulse_voice.config import (
     VOICE_DATA_DIR,
     get_api_key,
 )
+from contextpulse_voice.vocabulary import learnable
 
 logger = logging.getLogger(__name__)
 
@@ -329,6 +330,9 @@ def run(db_path: Path | None = None, dry_run: bool = False) -> dict[str, Any]:
                 if len(overlap) < max(len(key), len(val)) * 0.4:
                     continue
             new_entries[key] = val
+
+    # The loader's own rule, applied before writing (cp-learner-writes-junk-vocab).
+    new_entries = learnable(new_entries)
 
     summary: dict[str, Any] = {
         "status": "ok",
