@@ -22,6 +22,7 @@ from contextpulse_voice.config import (
     VOCAB_FILE,
     VOICE_DATA_DIR,
 )
+from contextpulse_voice.vocabulary import learnable
 
 logger = logging.getLogger(__name__)
 
@@ -310,15 +311,18 @@ def _write_cross_modal_learned(corrections: list[dict]) -> None:
         except (json.JSONDecodeError, OSError):
             existing = {}
 
+    # Only what the loader would apply is written (cp-learner-writes-junk-vocab).
+    allowed = learnable({i["original"]: i["corrected"] for i in corrections})
     added = 0
     for item in corrections:
         key = item["original"]
-        if key not in existing and len(key) >= 6:
+        if key not in existing and len(key) >= 6 and key in allowed:
             existing[key] = item["corrected"]
             added += 1
+            # Not the words: they are his dictation and his screen text.
             logger.info(
-                "Cross-modal learned: %r -> %r (confidence=%.2f, source=%s)",
-                key, item["corrected"], item["confidence"], item["source"],
+                "Cross-modal learned an entry (confidence=%.2f, source=%s)",
+                item["confidence"], item["source"],
             )
 
     if added:

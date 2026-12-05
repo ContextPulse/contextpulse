@@ -22,6 +22,7 @@ from typing import Any, Callable
 
 from contextpulse_core.redact import redact_sensitive, redacted_text_digest
 from contextpulse_voice.config import LEARNED_VOCAB_FILE
+from contextpulse_voice.vocabulary import learnable
 
 from contextpulse_touch.burst_tracker import BurstTracker
 from contextpulse_touch.config import CORRECTION_CONFIDENCE_THRESHOLD
@@ -84,13 +85,21 @@ class VocabularyBridge:
                     return False
 
                 user_vocab_file = self._learned_file.parent / "vocabulary.json"
+                attested: set[str] = set()
                 if user_vocab_file.exists():
                     try:
                         user_vocab = json.loads(user_vocab_file.read_text(encoding="utf-8"))
                         if key in user_vocab:
                             return False
+                        if isinstance(user_vocab, dict):
+                            attested = {v for v in user_vocab.values() if isinstance(v, str)}
                     except (json.JSONDecodeError, OSError):
                         pass
+
+                # The voice loader's own rule: never store an entry it would
+                # refuse to apply (cp-learner-writes-junk-vocab).
+                if not learnable({key: corrected}, attested):
+                    return False
 
                 learned[key] = corrected
                 # Write directly with lock held (atomic rename fails on Windows under contention)
