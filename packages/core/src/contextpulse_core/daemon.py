@@ -973,7 +973,7 @@ class ContextPulseDaemon:
                 ),
             ),
             pystray.MenuItem(
-                f"Distil facts every {fact_schedule.TRAY_HOURS} h (sends screen text to Claude)",
+                f"Distil facts every {fact_schedule.TRAY_HOURS} h (sends captured text to Claude)",
                 lambda: _toggle_facts(),
                 checked=lambda _: fact_schedule.current_hours() > 0,
             ),

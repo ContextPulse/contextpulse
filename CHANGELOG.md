@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   contextpulse_core.probe_consolidator`), and a new setting,
   `facts_schedule_hours` (0 to 24, default 0 = off), has the daemon run a
   pass every that many hours, the first 5 minutes after you turn it on. The
-  tray item "Distil facts every 6 h (sends screen text to Claude)" toggles it.
+  tray item "Distil facts every 6 h (sends captured text to Claude)" toggles it.
   A pass sends redacted captured text to the Claude CLI, which is why it is
   off until you turn it on. Before this, `facts_about` and `context_at` on an
   installed build only ever answered from raw capture.

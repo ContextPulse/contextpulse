@@ -251,7 +251,7 @@ def test_tray_toggle_turns_the_schedule_on_and_off(monkeypatch: pytest.MonkeyPat
     facts = [(a, k) for a, k in items if a and isinstance(a[0], str) and a[0].startswith("Distil facts")]
     assert len(facts) == 1, [a[0] for a, _ in items if a]
     args, kwargs = facts[0]
-    assert "sends screen text to Claude" in args[0]
+    assert "sends captured text to Claude" in args[0]
     assert kwargs["checked"](None) is False
     args[1]()
     assert saved == [fs.TRAY_HOURS] and kwargs["checked"](None) is True
