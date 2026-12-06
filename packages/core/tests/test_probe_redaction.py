@@ -129,6 +129,22 @@ class TestConsolidatorInputIsRedacted:
         assert CONTROL_WORD in prompt
         assert secret not in prompt, f"{key}: a window title reached the prompt unredacted"
 
+    @pytest.mark.parametrize("key,secret", SECRETS, ids=IDS)
+    def test_prompt_builder_redacts_the_app_name(self, key, secret):
+        """README and SECURITY say the prompt's app names are redacted.
+
+        Vera, 0.1.5 addendum 2: the builder passed app_name raw. The reader
+        redacts it (read_recent_events), but this function is public and the
+        last point before the model, as for the title above.
+        """
+        prompt = probe.build_extraction_prompt([{
+            "event_id": "e-zq-4", "timestamp": 1.0, "modality": "sight",
+            "app_name": f"{CONTROL_WORD}-{secret}.exe", "window_title": "w",
+            "text": "plain",
+        }])
+        assert CONTROL_WORD in prompt
+        assert secret not in prompt, f"{key}: an app name reached the prompt unredacted"
+
     def test_redaction_precedes_the_prompt_truncation(self):
         """A token the _MAX_TEXT_CHARS cut halves matches nothing."""
         secret = "ghp_zqprobeboundary0123456789abcdefghijklm"

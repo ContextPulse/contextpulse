@@ -915,9 +915,11 @@ def build_extraction_prompt(events: list[dict[str, Any]]) -> str:
         # The title is captured text too and leaves the process with the rest
         # (reader-pass11 on 0.1.5: it went to the model unredacted).
         title = redact_sensitive(str(e.get("window_title") or ""))
+        # So is the app name; README and SECURITY say it is redacted (Vera, 0.1.5).
+        app = redact_sensitive(str(e.get("app_name") or ""))
         lines.append(
             f"[{e.get('event_id')}] ts={e.get('timestamp')} "
-            f"{e.get('modality')} app={e.get('app_name')!r} "
+            f"{e.get('modality')} app={app!r} "
             f"win={title!r} :: {text}"
         )
     body = "\n".join(lines) if lines else "(no events in window)"
