@@ -52,11 +52,32 @@ own `CONTEXTPULSE_ACTIVITY_DB`.
 from __future__ import annotations
 
 import ast
+import importlib.util
 from pathlib import Path
 
-from contextpulse_core.config import _DEFAULTS, _ENV_MAP
-
 REPO_ROOT = Path(__file__).resolve().parents[1]
+_CONFIG_PATH = REPO_ROOT / "packages" / "core" / "src" / "contextpulse_core" / "config.py"
+
+
+def _load_config_from_this_checkout():
+    """Load config.py from THIS checkout, never from whatever is installed.
+
+    The readers are scanned in REPO_ROOT, so the keys must come from REPO_ROOT
+    too. `from contextpulse_core.config import _DEFAULTS` resolved to the venv's
+    editable install, which points at the main working tree: a worktree off main
+    then compared main's readers against another branch's keys and reported
+    `facts_schedule_hours` as dead (cp-main-config-key-test-failing, 2026-12-05).
+    """
+    spec = importlib.util.spec_from_file_location("_cp_config_under_test", _CONFIG_PATH)
+    assert spec and spec.loader, f"cannot load {_CONFIG_PATH}"
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_config = _load_config_from_this_checkout()
+_DEFAULTS = _config._DEFAULTS
+_ENV_MAP = _config._ENV_MAP
 
 # The declaration site itself, and the dialog that writes the file. See the
 # module docstring for why settings.py is excluded rather than scanned.

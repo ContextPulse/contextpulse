@@ -14,6 +14,7 @@ conftest.py mocks tkinter / pystray / windll before the daemon import.
 from __future__ import annotations
 
 import json
+import sys
 import threading
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -214,6 +215,15 @@ def test_the_thread_runs_and_stops_on_its_own_thread(monkeypatch: pytest.MonkeyP
 # -- daemon wiring ----------------------------------------------------------------
 
 
+@pytest.mark.skipif(
+    sys.platform == "darwin",
+    reason=(
+        "Drives the pystray tray menu (_create_tray_menu). daemon.py imports pystray "
+        "only off macOS, and the macOS tray (tray_macos.py) has no 'Distil facts' item, "
+        "so contextpulse_core.daemon.pystray does not exist here and there is no menu "
+        "path to test. Same convention as test_daemon.py's keep-alive test."
+    ),
+)
 def test_tray_toggle_turns_the_schedule_on_and_off(monkeypatch: pytest.MonkeyPatch) -> None:
     from contextpulse_core import daemon as d
 
