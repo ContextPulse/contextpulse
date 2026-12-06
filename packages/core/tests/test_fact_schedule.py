@@ -514,3 +514,26 @@ def test_daemon_shows_a_failed_pass_in_a_notice_and_the_tray_status() -> None:
     title, msg, kw = shown[0]
     assert "Claude Code" in msg and kw.get("force") is True
     assert "facts=ERR" in daemon._get_status_text()
+
+
+def test_a_pass_killed_by_quit_is_not_reported_as_a_failure() -> None:
+    """Quit kills a pass in flight and it exits nonzero; that is not a failed pass.
+
+    reader-pass10 on e910bee: tick reported it, so quitting during a pass raised a
+    forced tray notice and facts=ERR while ContextPulse was shutting down.
+    """
+    notices: list[str] = []
+    clock = _Clock()
+    stop = threading.Event()
+
+    def killed_by_quit(cmd: list[str]) -> int:
+        stop.set()  # the daemon is quitting; run_pass kills the tree
+        return 1
+
+    s = fs.FactSchedule(get_hours=lambda: 6, run=killed_by_quit, clock=clock, on_failure=notices.append)
+    s._stop = stop
+    s.tick()
+    clock.t += fs.FIRST_DELAY_S
+    assert s.tick() is True
+    assert notices == []
+    assert s.last_error is None

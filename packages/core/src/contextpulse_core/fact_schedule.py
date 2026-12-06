@@ -214,6 +214,9 @@ class FactSchedule:
         if rc == 0:
             logger.info("Fact consolidator pass finished")
             self.last_error = None
+        elif self._stop.is_set():
+            # Quit killed the pass (run_pass): not a failure to show the person.
+            logger.info("Fact consolidator pass ended because ContextPulse is quitting")
         else:
             self._failed(rc)
         return True

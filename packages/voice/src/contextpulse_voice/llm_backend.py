@@ -136,7 +136,13 @@ class LLMResult:
 
 
 def find_claude() -> str | None:
-    """Full path of the Claude Code CLI, or None. Resolved, never a shell shim."""
+    """Full path of the Claude Code CLI, or None.
+
+    shutil.which honours PATHEXT, so on Windows this can be the npm shim
+    (``claude.cmd``) as well as the native ``claude.exe``. Each caller decides
+    whether a shim is acceptable: run_claude_cli refuses one (its prompt is in
+    argv); the fact consolidator accepts one (its prompt is on stdin).
+    """
     return shutil.which("claude")
 
 
