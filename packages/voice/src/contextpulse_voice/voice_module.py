@@ -717,6 +717,9 @@ class VoiceModule(ModalityModule):
             # during stream teardown) is a precise signal: a 1-second wall
             # clock was an imprecise proxy for it.
             self._recording = False
+            # The moment the user starts waiting: release-to-paste is measured
+            # from here on every dictation (cp-voice-cleanup-latency).
+            released_at = time.time()
             # Stop new preview passes and model cleanups now, not after the
             # overlay and window calls below (release() only sets an event).
             if self._stream is not None:
@@ -749,6 +752,7 @@ class VoiceModule(ModalityModule):
                 threading.Thread(
                     target=self._stop_and_transcribe,
                     args=(app_name, window_title, mode),
+                    kwargs={"released_at": released_at},
                     daemon=True,
                 ).start()
             except Exception:
@@ -781,7 +785,8 @@ class VoiceModule(ModalityModule):
     _TAIL_BUFFER_MS = 700  # minimum tail before silence detection kicks in
 
     def _stop_and_transcribe(
-        self, app_name: str, window_title: str, mode: str = "dictation"
+        self, app_name: str, window_title: str, mode: str = "dictation",
+        released_at: float | None = None,
     ) -> None:
         """Stop recorder with energy-based tail extension.
 
@@ -794,7 +799,7 @@ class VoiceModule(ModalityModule):
         brief pasted, any exception -- passes through the finally.
         """
         try:
-            self._stop_and_transcribe_inner(app_name, window_title, mode)
+            self._stop_and_transcribe_inner(app_name, window_title, mode, released_at)
         finally:
             if mode == "brief":
                 self._briefing = False
@@ -805,7 +810,8 @@ class VoiceModule(ModalityModule):
                 self._editing = False
 
     def _stop_and_transcribe_inner(
-        self, app_name: str, window_title: str, mode: str
+        self, app_name: str, window_title: str, mode: str,
+        released_at: float | None = None,
     ) -> None:
         stream, self._stream = (self._stream, None) if mode == "dictation" else (None, self._stream)
         if stream is None and self._stream is not None:
@@ -854,7 +860,8 @@ class VoiceModule(ModalityModule):
             else:
                 # _transcribe_and_paste owns the session from here.
                 handed, stream = stream, None
-                self._transcribe_and_paste(wav_bytes, app_name, window_title, stream=handed)
+                self._transcribe_and_paste(wav_bytes, app_name, window_title, stream=handed,
+                                           released_at=released_at)
         except Exception:
             if stream is not None:
                 stream.abort()
@@ -901,6 +908,7 @@ class VoiceModule(ModalityModule):
     def _transcribe_and_paste(
         self, wav_bytes: bytes, app_name: str, window_title: str,
         stream: StreamingSession | None = None,
+        released_at: float | None = None,
     ) -> None:
         """Run full pipeline: transcribe → cleanup → vocabulary → paste → emit.
 
@@ -990,7 +998,8 @@ class VoiceModule(ModalityModule):
                 }),
             ))
 
-            pasted = self._pasted(paste_text(text, join_previous=True))
+            paste_result = paste_text(text, join_previous=True)
+            pasted = self._pasted(paste_result)
             # "Ready" would overwrite the drop message _on_paste_dropped just
             # put on the overlay, and would be a lie: nothing was pasted. The
             # paster also skips (returns 0.0) a duplicate or too-quick paste.
@@ -1000,7 +1009,13 @@ class VoiceModule(ModalityModule):
                 else:
                     self._overlay.show_notice("Not pasted")
             # Lengths, not content: this lands in a rotating log file on disk.
-            logger.info("Dictated %d chars (%d raw)", len(text), len(raw_text))
+            # The real wait, key-up to the paste keystroke. The TRANSCRIPTION
+            # event above is emitted before the paste on purpose, so this one
+            # lives in the log (cp-voice-cleanup-latency).
+            waited = ""
+            if pasted and released_at is not None:
+                waited = f", release to paste {paste_result[0] - released_at:.2f} s"
+            logger.info("Dictated %d chars (%d raw)%s", len(text), len(raw_text), waited)
 
             # Schedule background screen correction harvesting.
             # Wait a few seconds for Claude to respond, then check if
