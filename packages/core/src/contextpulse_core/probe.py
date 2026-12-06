@@ -912,10 +912,13 @@ def build_extraction_prompt(events: list[dict[str, Any]]) -> str:
         cap = int(e.get("max_chars") or _MAX_TEXT_CHARS)
         if len(text) > cap:
             text = text[:cap] + "..."
+        # The title is captured text too and leaves the process with the rest
+        # (reader-pass11 on 0.1.5: it went to the model unredacted).
+        title = redact_sensitive(str(e.get("window_title") or ""))
         lines.append(
             f"[{e.get('event_id')}] ts={e.get('timestamp')} "
             f"{e.get('modality')} app={e.get('app_name')!r} "
-            f"win={e.get('window_title')!r} :: {text}"
+            f"win={title!r} :: {text}"
         )
     body = "\n".join(lines) if lines else "(no events in window)"
     return _prompt_header() + body + "\n\nJSON array:"

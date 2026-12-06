@@ -113,6 +113,22 @@ class TestConsolidatorInputIsRedacted:
         assert CONTROL_WORD in prompt
         assert secret not in prompt, f"{key}: hand-assembled event text reached the prompt"
 
+    @pytest.mark.parametrize("key,secret", SECRETS, ids=IDS)
+    def test_prompt_builder_redacts_the_window_title(self, key, secret):
+        """A window title is captured text too and goes to the same external model.
+
+        reader-pass11 on e910bee: only the event text was redacted, so a secret in
+        a title (a browser tab, an editor's file name) reached the prompt verbatim,
+        while the CHANGELOG says a pass sends redacted captured text.
+        """
+        prompt = probe.build_extraction_prompt([{
+            "event_id": "e-zq-3", "timestamp": 1.0, "modality": "sight",
+            "app_name": "chrome.exe", "window_title": f"{CONTROL_WORD} {secret} - Chrome",
+            "text": "plain",
+        }])
+        assert CONTROL_WORD in prompt
+        assert secret not in prompt, f"{key}: a window title reached the prompt unredacted"
+
     def test_redaction_precedes_the_prompt_truncation(self):
         """A token the _MAX_TEXT_CHARS cut halves matches nothing."""
         secret = "ghp_zqprobeboundary0123456789abcdefghijklm"
