@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.5] - 2026-12-06
+
+### Added
+
+- The installed build can distil facts on its own. The fact consolidator now
+  ships inside the package (`ContextPulseCLI.exe -m
+  contextpulse_core.probe_consolidator`), and a new setting,
+  `facts_schedule_hours` (0 to 24, default 0 = off), has the daemon run a
+  pass every that many hours, the first 5 minutes after you turn it on. The
+  tray item "Distil facts every 6 h (sends screen text to Claude)" toggles it.
+  A pass sends redacted captured text to the Claude CLI, which is why it is
+  off until you turn it on. Before this, `facts_about` and `context_at` on an
+  installed build only ever answered from raw capture.
+- Each dictation's log line ("Dictated N chars") now ends with the time from
+  key release to the paste, so the real wait on your machine can be read off
+  `contextpulse.log`.
+
+### Changed
+
+- The Windows installer skips the Destination and Ready pages (the install is
+  per-user and the Ready page only repeated your choices), closes when done
+  and starts ContextPulse itself. The Information page (what is captured) and
+  the Tasks page (auto-context opt-out) stay.
+- `ContextPulseCLI.exe -m <module>` exits with code 2 for a module it does not
+  know, instead of starting a second daemon.
+
+### Fixed
+
+- The vocabulary learners (the analyzer, the session learner, the cross-modal
+  miner and touch's correction bridge) no longer write learned entries the
+  vocabulary loader would ignore, such as one-character keys.
+
 ## [0.1.4] - 2026-11-29
 
 ### Added
