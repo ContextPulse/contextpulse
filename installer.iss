@@ -100,7 +100,7 @@ Filename: "{app}\{#MyCliExeName}"; Parameters: "-m contextpulse_core.auto_contex
 ; Add the "contextpulse" MCP server to ~/.claude.json (merge, atomic replace, one
 ; backup; contextpulse_sight.setup.setup_client). Creates the access key if this is
 ; the first run, so the daemon started below serves the same key.
-Filename: "{app}\{#MyCliExeName}"; Parameters: "-m contextpulse_sight.setup install claude-code"; StatusMsg: "Adding the recall tools to Claude Code..."; Flags: runhidden waituntilterminated; Tasks: mcpclaude
+Filename: "{app}\{#MyCliExeName}"; Parameters: "-m contextpulse_sight.setup install claude-code"; WorkingDir: "{app}"; StatusMsg: "Adding the recall tools to Claude Code..."; Flags: runhidden waituntilterminated; Tasks: mcpclaude
 ; Start ContextPulse once installed. Not `postinstall`: that flag is a checkbox
 ; on the Finished page, which is disabled, so the entry would never run.
 ; skipifsilent keeps scripted installs unchanged.
@@ -158,7 +158,9 @@ begin
   begin
     Exec(ExpandConstant('{app}\{#MyCliExeName}'), '-m contextpulse_core.auto_context uninstall --app-uninstall',
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    // Working dir {app}: setup refuses a config path under the current directory,
+    // so a current directory above the home folder would refuse ~/.claude.json.
     Exec(ExpandConstant('{app}\{#MyCliExeName}'), '-m contextpulse_sight.setup uninstall claude-code',
-      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   end;
 end;
