@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The Windows installer adds the ContextPulse MCP server to Claude Code. A new
+  option, ticked by default, writes the `contextpulse` entry with this PC's
+  access key into `~/.claude.json` (merged with what is there, one backup kept),
+  so the recall tools work without copying the config from the welcome dialog
+  and pasting it by hand. The uninstaller removes that entry when it points at
+  `127.0.0.1:8420`.
+
 ## [0.1.5] - 2026-12-06
 
 ### Added

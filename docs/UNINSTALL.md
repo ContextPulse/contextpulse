@@ -43,7 +43,7 @@ pip uninstall contextpulse-core contextpulse-sight contextpulse-voice contextpul
 
 Remove the `contextpulse` entry from your MCP client config:
 
-- **Claude Code:** `~/.claude.json` -- delete the `"contextpulse"` key under `mcpServers`
+- **Claude Code:** `~/.claude.json` -- delete the `"contextpulse"` key under `mcpServers` (the Windows uninstaller does this for an entry that points at `127.0.0.1:8420`)
 - **Cursor:** `.cursor/mcp.json` -- delete the `"contextpulse"` key
 - **Continue:** `~/.continue/config.yaml` or `config.json` -- remove the contextpulse server entry
 

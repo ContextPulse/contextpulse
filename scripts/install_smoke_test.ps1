@@ -156,6 +156,12 @@ function Count-SetupSteps([string]$iss, [string]$signatureStatus) {
     if ((Directive "DisableReadyPage" "no") -ne "yes") { $steps.Add("Ready: Install") }
     if ((Directive "DisableFinishedPage" "no") -ne "yes") { $steps.Add("Finish (launches ContextPulse)") }
     $steps.Add("welcome dialog: Get Started")
+    # This test reaches 8420 with the token directly; a stranger's Claude Code
+    # has the recall tools only if the installer wrote ~/.claude.json, or the
+    # stranger copies the config from the welcome dialog and pastes it there.
+    if ($text -notmatch "contextpulse_sight\.setup install claude-code") {
+        $steps.Add("welcome dialog: Copy MCP config"); $steps.Add("paste into ~/.claude.json"); $steps.Add("restart Claude Code")
+    }
     $steps.Add("ask Claude Code (auto-context and the MCP tools answer)")
     return ,$steps
 }
@@ -188,6 +194,13 @@ Expect "install.no_daemon_started_by_silent_install" ((CP-Processes).Count -eq 0
 # Auto-context is a default task: the silent install alone must register the hook.
 $defaultHook = (Test-Path $claudeSettings) -and ((Get-Content $claudeSettings -Raw) -match "contextpulse_core\.auto_context hook")
 Expect "install.auto_context_on_by_default" $defaultHook $claudeSettings
+$claudeJson = Join-Path $env:USERPROFILE ".claude.json"
+function Our-McpEntry {
+    if (-not (Test-Path $claudeJson)) { return $null }
+    try { (Get-Content $claudeJson -Raw | ConvertFrom-Json).mcpServers.contextpulse } catch { $null }
+}
+$mcpEntry = Our-McpEntry
+Expect "install.mcp_registered_by_default" ($mcpEntry -and $mcpEntry.url -eq "http://127.0.0.1:8420/mcp") $claudeJson
 $exeSig = Get-AuthenticodeSignature $exe
 Check "install.exe_signature" "INFO" "$($exeSig.Status)"
 # The fact consolidator must ship in the installed CLI, or an installed build can
@@ -309,6 +322,8 @@ $tokAt = Wait-Until { Test-Path $tokenFile } 30
 Expect "mcp.token_file_created" ($tokAt -ge 0) $tokenFile
 $token = if (Test-Path $tokenFile) { (Get-Content $tokenFile -Raw).Trim() } else { "" }
 Expect "mcp.token_format" ($token -like "cpmcp_*") ("prefix " + ($token.Substring(0, [Math]::Min(6, $token.Length))))
+$mcpEntry = Our-McpEntry
+Expect "mcp.claude_json_key_matches" ($mcpEntry -and $mcpEntry.headers.Authorization -eq "Bearer $token") "the key the installer wrote to ~/.claude.json is the one the server checks"
 $acl = (icacls $tokenFile 2>&1) -join " "
 Check "mcp.token_acl" "INFO" $acl
 
@@ -482,6 +497,7 @@ Expect "uninstall.start_menu_removed" ($lnk.Count -eq 0)
 $after = if (Test-Path $claudeSettings) { Get-Content $claudeSettings -Raw } else { "" }
 Copy-Item $claudeSettings (Join-Path $OutDir "claude-settings-after-uninstall.json") -ErrorAction SilentlyContinue
 Expect "uninstall.auto_context_hooks_removed" ($after -notmatch "contextpulse_core\.auto_context") "a hook left behind points Claude Code at a deleted exe on every prompt"
+Expect "uninstall.mcp_entry_removed" (-not (Our-McpEntry)) "an entry left behind points Claude Code at a server that is gone"
 Check "uninstall.user_data_kept" "INFO" ("{0}: {1}; {2}: {3}" -f $appData, (Test-Path $appData), $outputDir, (Test-Path $outputDir))
 
 $results | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $OutDir "summary.json") -Encoding utf8

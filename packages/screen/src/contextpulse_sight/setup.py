@@ -323,3 +323,72 @@ def print_config(client_name: str | None = None) -> None:
         print(f"\n--- {_CLIENTS[name]['description']} ---")
         print(mcp_auth.config_snippet(name, token=token))
     print(f"\n# Access token file: {mcp_auth.TOKEN_FILE}")
+
+
+def _is_our_entry(entry: object) -> bool:
+    """An entry is ours if it points at this install's local endpoint.
+
+    Checked over the whole entry, so it holds for every client shape: `url`
+    (Claude Code, Cursor), `httpUrl` (Gemini) and the mcp-remote argument list
+    (Claude Desktop). A `contextpulse` entry a user pointed somewhere else is
+    theirs, and removing it is not the uninstaller's business.
+    """
+    return entry is not None and mcp_auth.endpoint_url() in json.dumps(entry)
+
+
+def remove_client(client_name: str, paths: list[Path] | None = None) -> bool:
+    """Remove the ContextPulse MCP entry from one client's config file.
+
+    The uninstaller's half of setup_client: same path check, same atomic
+    write and backup, and only our `contextpulse` key goes. Returns True when
+    the file no longer holds our entry (including when it never did), False
+    when a file could not be read or its path was refused.
+    """
+    client_name = client_name.lower().strip()
+    if client_name not in _CLIENTS:
+        print(f"Unknown client: {client_name}")
+        return False
+    client = _CLIENTS[client_name]
+
+    ok = True
+    for config_path in (paths if paths is not None else client["paths"]):
+        if not _is_user_scoped(config_path):
+            print(f"REFUSING to touch {config_path}: not under your home directory")
+            ok = False
+            continue
+        if not config_path.exists():
+            continue
+        try:
+            existing = json.loads(config_path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, OSError) as e:
+            print(f"ERROR: could not parse {config_path}: {e}. Left it untouched.")
+            ok = False
+            continue
+        servers = existing.get(client["key"]) if isinstance(existing, dict) else None
+        if not isinstance(servers, dict) or not _is_our_entry(servers.get(SERVER_NAME)):
+            continue
+        del servers[SERVER_NAME]
+        _write_config_atomically(config_path, json.dumps(existing, indent=2) + "\n")
+        print(f"Removed {SERVER_NAME} from {client['description']}: {config_path}")
+    return ok
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``-m contextpulse_sight.setup install|uninstall <client>``, what the installer runs.
+
+    Exit 0 on success, 1 when a config could not be read or written, 2 on a
+    usage error. The installer does not check the code, so a failure never
+    stops an install; the welcome dialog's "Copy MCP config" stays the fallback.
+    """
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        prog="contextpulse_sight.setup",
+        description="Add or remove the ContextPulse MCP server in one client's config.",
+    )
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    for cmd in ("install", "uninstall"):
+        sub.add_parser(cmd).add_argument("client", choices=KNOWN_CLIENTS)
+    args = parser.parse_args(argv)
+    done = setup_client(args.client) if args.cmd == "install" else remove_client(args.client)
+    return 0 if done else 1

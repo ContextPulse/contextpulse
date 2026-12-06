@@ -241,9 +241,9 @@ That's it. Your AI agent now has tools for reading your screen, voice, activity,
 
 <a id="manual-mcp-configuration"></a>
 <details>
-<summary>Manual MCP configuration (if not using --setup, and for the Windows installer)</summary>
+<summary>Manual MCP configuration (if not using --setup or the Windows installer)</summary>
 
-Add to `~/.claude.json`:
+The Windows installer writes this entry for you when its "Let Claude Code use the ContextPulse recall tools" option is ticked (the default), and its uninstaller removes it. Otherwise, add to `~/.claude.json`:
 
 ```json
 {

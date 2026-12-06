@@ -71,6 +71,10 @@ Name: "autostart"; Description: "Start ContextPulse when Windows starts"; GroupD
 ; Auto-context: on by default. Unticking it, or /MERGETASKS="!autocontext", leaves
 ; Claude Code's settings alone. Inno remembers the choice on upgrade.
 Name: "autocontext"; Description: "Tell Claude Code sessions what you are working on (auto-context). A short block of recent screen text, activity and distilled facts is sent to your AI provider with each prompt"; GroupDescription: "Claude Code:"
+; Recall tools: on by default, so Claude Code can answer from ContextPulse with no
+; hand-edited ~/.claude.json. Before 2026-12-06 the only route was the welcome
+; dialog's "Copy MCP config" button and a paste into that file.
+Name: "mcpclaude"; Description: "Let Claude Code use the ContextPulse recall tools (adds a ""contextpulse"" server with this PC's local access key to ~/.claude.json). What a tool returns is sent to your AI provider when Claude Code calls it"; GroupDescription: "Claude Code:"
 
 [Files]
 ; Everything PyInstaller produced: both exes and the shared _internal\ folder.
@@ -93,6 +97,10 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 ; Register the auto-context hook in ~/.claude/settings.json. --respect-opt-out: a
 ; user who ran `auto_context uninstall` is not opted back in by an upgrade.
 Filename: "{app}\{#MyCliExeName}"; Parameters: "-m contextpulse_core.auto_context install --yes --respect-opt-out"; StatusMsg: "Adding auto-context to Claude Code..."; Flags: runhidden waituntilterminated; Tasks: autocontext
+; Add the "contextpulse" MCP server to ~/.claude.json (merge, atomic replace, one
+; backup; contextpulse_sight.setup.setup_client). Creates the access key if this is
+; the first run, so the daemon started below serves the same key.
+Filename: "{app}\{#MyCliExeName}"; Parameters: "-m contextpulse_sight.setup install claude-code"; StatusMsg: "Adding the recall tools to Claude Code..."; Flags: runhidden waituntilterminated; Tasks: mcpclaude
 ; Start ContextPulse once installed. Not `postinstall`: that flag is a checkbox
 ; on the Finished page, which is disabled, so the entry would never run.
 ; skipifsilent keeps scripted installs unchanged.
@@ -144,7 +152,13 @@ begin
   // session and prompt. Remove only our hook, while the exe still exists. A failure
   // here must not block the uninstall. --app-uninstall: removing the app is not
   // the user declining auto-context, so a later reinstall adds it again.
+  // The MCP entry likewise points Claude Code at a server that is gone; only an
+  // entry for this install's endpoint (127.0.0.1:8420) is removed.
   if CurUninstallStep = usUninstall then
+  begin
     Exec(ExpandConstant('{app}\{#MyCliExeName}'), '-m contextpulse_core.auto_context uninstall --app-uninstall',
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{app}\{#MyCliExeName}'), '-m contextpulse_sight.setup uninstall claude-code',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
 end;

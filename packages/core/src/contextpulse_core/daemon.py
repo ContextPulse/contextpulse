@@ -1388,6 +1388,8 @@ def _acquire_single_instance_or_exit() -> object:
 
 AUTO_CONTEXT_MODULE = "contextpulse_core.auto_context"
 CONSOLIDATOR_MODULE = fact_schedule.CONSOLIDATOR_MODULE
+# installer.iss runs `-m contextpulse_sight.setup install|uninstall claude-code`.
+MCP_SETUP_MODULE = "contextpulse_sight.setup"
 TRANSCRIBE_FLAG = "--transcribe"  # contextpulse_voice.transcribe_cli.FLAG
 
 
@@ -1467,9 +1469,13 @@ def main() -> None:
             from contextpulse_core import probe_consolidator
 
             sys.exit(probe_consolidator.main(mod_argv[2:]))
+        if module == MCP_SETUP_MODULE:
+            from contextpulse_sight import setup as sight_setup
+
+            sys.exit(sight_setup.main(mod_argv[2:]))
         print(
             f"Unknown module for -m: {module or '(none)'}. Supported: "
-            f"{AUTO_CONTEXT_MODULE}, {CONSOLIDATOR_MODULE}",
+            f"{AUTO_CONTEXT_MODULE}, {CONSOLIDATOR_MODULE}, {MCP_SETUP_MODULE}",
             file=sys.stderr,
         )
         sys.exit(2)
