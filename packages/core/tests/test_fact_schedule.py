@@ -295,7 +295,8 @@ def test_daemon_starts_the_schedule_with_its_stop_event() -> None:
     from contextpulse_core import daemon as d
 
     src = inspect.getsource(d.ContextPulseDaemon)
-    assert "FactSchedule().start(self.stop_event)" in src
+    assert "FactSchedule(on_failure=self._on_fact_pass_failed)" in src
+    assert "self._fact_schedule.start(self.stop_event)" in src
 
 
 # -- a pass must not outlive the daemon (0.1.5 review pass 1, finding I2) ---------
@@ -413,3 +414,103 @@ def test_stop_modules_stops_the_fact_schedule() -> None:
     from contextpulse_core import daemon as d
 
     assert "self._stop_fact_schedule()" in inspect.getsource(d.ContextPulseDaemon._stop_modules)
+
+
+# -- a failed pass is visible, not only logged (cp-consolidator-bare-claude-name) --
+
+
+def _failing(rc: int, notices: list[str]) -> tuple[fs.FactSchedule, _Clock]:
+    clock = _Clock()
+    s = fs.FactSchedule(get_hours=lambda: 6, run=lambda cmd: rc, clock=clock, on_failure=notices.append)
+    s.tick()
+    clock.t += fs.FIRST_DELAY_S
+    return s, clock
+
+
+def test_a_missing_cli_is_reported_by_name_through_on_failure() -> None:
+    notices: list[str] = []
+    s, _ = _failing(fs.EXIT_CLI_NOT_FOUND, notices)
+    assert s.tick() is True
+    assert len(notices) == 1
+    assert "Claude Code" in notices[0]
+    assert s.last_error == notices[0]
+
+
+def test_any_other_failed_pass_is_reported_with_its_exit_code() -> None:
+    notices: list[str] = []
+    s, _ = _failing(1, notices)
+    s.tick()
+    assert len(notices) == 1 and "exit 1" in notices[0]
+
+
+def test_a_pass_that_cannot_start_is_reported() -> None:
+    notices: list[str] = []
+    clock = _Clock()
+
+    def boom(cmd: list[str]) -> int:
+        raise OSError("no such file")
+
+    s = fs.FactSchedule(get_hours=lambda: 6, run=boom, clock=clock, on_failure=notices.append)
+    s.tick()
+    clock.t += fs.FIRST_DELAY_S
+    s.tick()
+    assert len(notices) == 1 and s.last_error
+
+
+def test_a_good_pass_clears_the_error_and_reports_nothing() -> None:
+    notices: list[str] = []
+    rc = [1]
+    clock = _Clock()
+    s = fs.FactSchedule(get_hours=lambda: 6, run=lambda cmd: rc[0], clock=clock, on_failure=notices.append)
+    s.tick()
+    clock.t += fs.FIRST_DELAY_S
+    s.tick()
+    assert s.last_error
+    rc[0] = 0
+    clock.t += 6 * H
+    s.tick()
+    assert s.last_error is None
+    assert len(notices) == 1
+
+
+def test_a_failing_notifier_does_not_break_the_schedule() -> None:
+    def bad(msg: str) -> None:
+        raise RuntimeError("tray gone")
+
+    clock = _Clock()
+    s = fs.FactSchedule(get_hours=lambda: 6, run=lambda cmd: 3, clock=clock, on_failure=bad)
+    s.tick()
+    clock.t += fs.FIRST_DELAY_S
+    assert s.tick() is True
+    assert s.last_error
+
+
+def test_the_schedule_and_the_consolidator_agree_on_the_cli_missing_code() -> None:
+    from contextpulse_core import probe_consolidator as pc
+
+    assert fs.EXIT_CLI_NOT_FOUND == pc.EXIT_CLI_NOT_FOUND
+    assert fs.EXIT_CLI_NOT_FOUND not in (0, 1)
+
+
+def test_daemon_shows_a_failed_pass_in_a_notice_and_the_tray_status() -> None:
+    from contextpulse_core import daemon as d
+
+    daemon = object.__new__(d.ContextPulseDaemon)
+    daemon._modules = []
+    daemon._module_errors = {}
+    daemon._voice_downloading = False
+    shown: list[tuple] = []
+    daemon._notify_tray = lambda title, msg, **kw: shown.append((title, msg, kw))
+    clock = _Clock()
+    daemon._fact_schedule = fs.FactSchedule(
+        get_hours=lambda: 6, run=lambda cmd: fs.EXIT_CLI_NOT_FOUND, clock=clock,
+        on_failure=daemon._on_fact_pass_failed,
+    )
+    assert "facts=" not in daemon._get_status_text()
+    daemon._fact_schedule.tick()
+    clock.t += fs.FIRST_DELAY_S
+    daemon._fact_schedule.tick()
+    assert len(shown) == 1
+    title, msg, kw = shown[0]
+    assert "Claude Code" in msg and kw.get("force") is True
+    assert "facts=ERR" in daemon._get_status_text()

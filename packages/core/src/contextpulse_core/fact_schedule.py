@@ -38,6 +38,21 @@ TRAY_HOURS = 6
 FIRST_DELAY_S = 300.0
 CHECK_EVERY_S = 60.0
 RUN_TIMEOUT_S = 900
+# The consolidator's exit code when it cannot find the Claude Code CLI
+# (probe_consolidator.EXIT_CLI_NOT_FOUND; a test keeps the two equal).
+EXIT_CLI_NOT_FOUND = 3
+
+
+def failure_message(rc: int | None) -> str:
+    """What to tell the person when a pass fails. ``None``: it never started."""
+    if rc == EXIT_CLI_NOT_FOUND:
+        return (
+            "Facts were not distilled: the Claude Code CLI ('claude') was not found. "
+            "Install Claude Code and sign in, then restart ContextPulse."
+        )
+    if rc is None:
+        return "Facts were not distilled: the pass could not start. See the ContextPulse log."
+    return f"Facts were not distilled: the pass failed (exit {rc}). See the ContextPulse log."
 
 
 def is_due(now: float, enabled_at: float | None, last_run_at: float | None, hours: float) -> bool:
@@ -161,8 +176,12 @@ class FactSchedule:
         get_hours: Callable[[], float] = current_hours,
         run: Callable[[list[str]], int] | None = None,
         clock: Callable[[], float] = time.time,
+        on_failure: Callable[[str], None] | None = None,
     ) -> None:
         self._get_hours = get_hours
+        self._on_failure = on_failure
+        # The last failed pass's message, or None. The daemon shows it in the tray.
+        self.last_error: str | None = None
         self._stop = threading.Event()  # replaced by the daemon's in start()
         self._run = run or self._run_with_stop
         self._clock = clock
@@ -176,6 +195,7 @@ class FactSchedule:
         if hours <= 0:
             self._enabled_at = None
             self._last_run_at = None
+            self.last_error = None
             return False
         if self._enabled_at is None:
             self._enabled_at = now
@@ -189,10 +209,26 @@ class FactSchedule:
             rc = self._run(cmd)
         except (OSError, subprocess.SubprocessError):
             logger.exception("Fact consolidator pass could not run")
+            self._failed(None)
             return True
         if rc == 0:
             logger.info("Fact consolidator pass finished")
+            self.last_error = None
+        else:
+            self._failed(rc)
         return True
+
+    def _failed(self, rc: int | None) -> None:
+        """Record a failed pass and tell the person, not only the log."""
+        message = failure_message(rc)
+        self.last_error = message
+        logger.error("%s", message)
+        if self._on_failure is None:
+            return
+        try:
+            self._on_failure(message)
+        except Exception:  # a broken notifier must not stop the schedule
+            logger.warning("Could not show the fact pass failure", exc_info=True)
 
     def _run_with_stop(self, cmd: list[str]) -> int:
         return run_pass(cmd, self._stop)

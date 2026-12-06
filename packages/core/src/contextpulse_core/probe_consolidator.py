@@ -33,7 +33,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from contextpulse_voice.llm_backend import locked_cli_flags
+from contextpulse_voice.llm_backend import find_claude, locked_cli_flags
 
 from contextpulse_core import probe, transcripts
 
@@ -140,7 +140,59 @@ DISTILLER_SYSTEM_PROMPT = (
 )
 
 
-def build_cli_command(model: str = CONSOLIDATOR_MODEL) -> list[str]:
+# Exit code of a pass that could not find the Claude Code CLI. Distinct from 1
+# (any other failure) so the daemon can tell the person what to fix.
+EXIT_CLI_NOT_FOUND = 3
+
+# Characters cmd.exe rewrites in a .cmd/.bat command line: % expands variables,
+# & | < > ^ split or redirect, " ends quoting early, and a newline ends the line.
+_CMD_META = frozenset('%&|<>^"\r\n')
+
+
+class ClaudeCLINotFound(RuntimeError):
+    """The Claude Code CLI cannot be started from this process."""
+
+
+def check_shim_argv(exe: str, args: list[str]) -> None:
+    """Refuse a script shim's argv that cmd.exe would rewrite. Fail closed.
+
+    npm installs the CLI as ``claude.cmd``; CreateProcess runs it through
+    cmd.exe, which re-parses the whole command line. The distiller's argv is
+    fixed text with none of these characters, and the prompt travels on stdin,
+    so this never fires today. It stops a later edit (a system prompt with a
+    quote or a percent sign) from reaching the model silently altered.
+    """
+    if not exe.lower().endswith((".cmd", ".bat")):
+        return
+    for arg in args:
+        bad = sorted(set(arg) & _CMD_META)
+        if bad:
+            raise ClaudeCLINotFound(
+                f"the Claude Code CLI at {exe} is a cmd.exe script shim, and argument "
+                f"{arg[:60]!r} holds {bad!r}, which cmd.exe would rewrite; "
+                "install the native claude.exe"
+            )
+
+
+def resolve_cli() -> str:
+    """Full path of the Claude Code CLI, or raise ClaudeCLINotFound.
+
+    cp-consolidator-bare-claude-name: a bare ``claude`` in a list argv never
+    finds the npm shim, because CreateProcess appends only ``.exe`` and ignores
+    PATHEXT. find_claude (shutil.which) honours PATHEXT, so both the native
+    claude.exe and the npm claude.cmd resolve.
+    """
+    exe = find_claude()
+    if not exe:
+        raise ClaudeCLINotFound(
+            "the Claude Code CLI ('claude') was not found on PATH. Fact distillation "
+            "runs through it on your own Claude plan: install Claude Code, sign in, "
+            "and make sure 'claude' is on the PATH ContextPulse starts with"
+        )
+    return exe
+
+
+def build_cli_command(model: str = CONSOLIDATOR_MODEL, exe: str | None = None) -> list[str]:
     """argv for the distiller: a bare text-in, JSON-out call (cp-distiller-bare-call).
 
     The prompt is screen OCR, so any page or email on screen can carry
@@ -152,7 +204,10 @@ def build_cli_command(model: str = CONSOLIDATOR_MODEL) -> list[str]:
     The prompt is not in argv: it is up to ~375K characters, far past the
     Windows command-line cap, so it goes on stdin.
     """
-    return ["claude", "-p", *locked_cli_flags(model, DISTILLER_SYSTEM_PROMPT)]
+    cli = exe or resolve_cli()
+    cmd = [cli, "-p", *locked_cli_flags(model, DISTILLER_SYSTEM_PROMPT)]
+    check_shim_argv(cli, cmd[1:])
+    return cmd
 
 
 def prompt_tokens_received(usage: dict) -> int | None:
@@ -195,10 +250,11 @@ def call_claude(
     have read the ~80K-token prompt that a manual rerun of the identical
     workload took 42s to answer.
     """
+    cmd = build_cli_command(model)  # raises ClaudeCLINotFound before any timing
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="cp-probe-", ignore_cleanup_errors=True) as empty:
         proc = subprocess.run(
-            build_cli_command(model),
+            cmd,
             input=prompt,
             capture_output=True,
             text=True,
@@ -441,6 +497,10 @@ def main(argv: list[str] | None = None) -> int:
             output, elapsed = call_claude(
                 prompt, timeout=args.timeout, model=args.model, usage_out=usage
             )
+        except ClaudeCLINotFound as exc:
+            probe.record_run(pconn, events=len(events), facts=0, error=str(exc)[:300])
+            logger.error("Fact pass cannot run: %s", exc)
+            return EXIT_CLI_NOT_FOUND
         except Exception as exc:  # noqa: BLE001 — record then fail loud
             probe.record_run(pconn, events=len(events), facts=0, error=str(exc)[:300])
             logger.exception("Claude CLI call failed")

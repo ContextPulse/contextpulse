@@ -929,7 +929,20 @@ class ContextPulseDaemon:
             for name, err in self._module_errors.items():
                 if name not in [n for n, _ in self._modules]:
                     parts.append(f"{name}=ERR")
+        schedule = getattr(self, "_fact_schedule", None)
+        if schedule is not None and schedule.last_error:
+            parts.append("facts=ERR")
         return " | ".join(parts)
+
+    def _on_fact_pass_failed(self, message: str) -> None:
+        """Tell the person a fact pass failed. Called from the schedule thread."""
+        self._notify_tray("ContextPulse: facts not distilled", message, force=True)
+        tray = getattr(self, "tray", None)
+        if tray is not None:
+            try:
+                tray.title = self._get_status_text()
+            except Exception:
+                logger.warning("Could not update the tray status", exc_info=True)
 
     def _create_tray_menu(self):
         from contextpulse_sight.icon import _COLORS
@@ -1156,7 +1169,10 @@ class ContextPulseDaemon:
         # Opt-in fact distillation (cp-first-answer-has-no-facts). Off unless
         # facts_schedule_hours > 0; read every minute, so the tray toggle takes
         # effect without a restart.
-        self._fact_schedule_thread = FactSchedule().start(self.stop_event)
+        # A failed pass shows a tray notice and facts=ERR in the tooltip, not only a
+        # log line (cp-consolidator-bare-claude-name).
+        self._fact_schedule = FactSchedule(on_failure=self._on_fact_pass_failed)
+        self._fact_schedule_thread = self._fact_schedule.start(self.stop_event)
 
         # First-run welcome. AFTER the modules, the MCP server and the watchdog
         # have started (cp-first-run-dialog-blocks-capture: when it ran first,

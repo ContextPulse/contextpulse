@@ -45,9 +45,18 @@ def _load_consolidator():
     return module
 
 
+# Where these tests pretend the CLI was found. Without it, tests that stub
+# subprocess.run would pass only on a machine with Claude Code on PATH
+# (cp-consolidator-bare-claude-name; the real lookup is tested in
+# test_consolidator_cli_resolution.py).
+FAKE_CLI = "C:/fake/bin/claude.exe"
+
+
 @pytest.fixture
 def consolidator():
-    return _load_consolidator()
+    module = _load_consolidator()
+    module.find_claude = lambda: FAKE_CLI
+    return module
 
 
 @pytest.fixture
@@ -670,7 +679,7 @@ class TestModelIsPinned:
             consolidator.call_claude("prompt")
 
         argv = run.call_args.args[0]
-        assert argv[:2] == ["claude", "-p"]
+        assert argv[:2] == [FAKE_CLI, "-p"]
         assert "--model" in argv
         assert argv[argv.index("--model") + 1] == consolidator.CONSOLIDATOR_MODEL
 
