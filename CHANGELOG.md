@@ -58,9 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   restarting ContextPulse sends some capture a second time.
 - A pass needs the Claude Code CLI (`claude`) installed and signed in on this
   machine. ContextPulse looks for it on its PATH, as `claude.exe` (the native
-  installer) or `claude.cmd` (the npm install). When a pass fails, it distils
-  no facts and a tray notice says so. The notice names the CLI when it is not
-  found, says the pass could not start when it could not be started at all,
+  installer) or `claude.cmd` (the npm install). When a pass fails, a tray
+  notice says so. A pass that fails before its facts are saved adds none; one
+  that fails after saving them keeps them. The notice names the CLI when it is
+  not found, says the pass could not start when it could not be started at all,
   and otherwise gives the pass's exit code; the log has the details. The
   status line in the tray menu shows `facts=ERR` until a later pass succeeds,
   ContextPulse restarts, or the schedule reads that it has been turned off
