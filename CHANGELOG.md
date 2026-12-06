@@ -41,9 +41,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known limitations of the fact schedule
 
-- A pass needs the Claude CLI (`claude`) installed and signed in on this
-  machine. Without it a pass distils no facts, and the next pass still waits
-  the full interval.
+- A pass runs on your own signed-in Claude plan, through the Claude Code CLI,
+  with the `opus` model. Each pass sends the most recent 1,500 captured events
+  at most from its window, each event's text cut to 600 characters, with its
+  app name and window title. With the tray item on, that is one pass every 6
+  hours, and it counts against your plan's usage like any other Claude Code
+  request.
+- A pass needs the Claude Code CLI (`claude`) installed and signed in on this
+  machine. The native installer and the npm install (`claude.cmd`) both work.
+  If ContextPulse cannot find it, the pass distils no facts, a tray notice
+  says so, and the tray status shows `facts=ERR`.
+- A failed pass is not retried. Its time window is skipped, and the next pass
+  covers only the hours since that failed pass started.
 - The first pass after you turn the schedule on covers the previous N hours
   of capture (N = `facts_schedule_hours`), including capture from before you
   turned it on.
