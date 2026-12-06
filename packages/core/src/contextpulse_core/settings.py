@@ -16,7 +16,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from contextpulse_core import clipboard_lock, gui_theme, mcp_auth
-from contextpulse_core.config import _CLAMPS, _DEFAULTS, load_config, save_config
+from contextpulse_core.config import _CLAMPS, _DEFAULTS, load_config, update_config
 from contextpulse_core.license import (
     get_license_email,
     get_license_tier,
@@ -571,8 +571,12 @@ def _build_and_run() -> None:
     startup_values = {key: cfg[key] for key in _RESTART_KEYS}
 
     def save_and_close():
-        new_cfg = dict(cfg)  # preserve any unknown keys
-        new_cfg.update({
+        # Only the keys this dialog shows are written, on top of config.json
+        # as it is at Save time. Writing back the whole `cfg` snapshot from
+        # when the dialog opened reverted anything changed meanwhile -- the
+        # tray's fact-distilling toggle included, which could turn sending
+        # captured text to Claude back on (0.1.5 review pass 3).
+        values = {
             # Capture
             "auto_interval": max(0, interval_var.get()),
             "storage_mode": storage_var.get(),
@@ -597,11 +601,19 @@ def _build_and_run() -> None:
             "always_both_apps": [p.strip() for p in always_both_var.get().split(",") if p.strip()],
             "redact_ocr_text": redact_var.get() == "1",
             "clipboard_enabled": clipboard_var.get() == "1",
-        })
-        save_config(new_cfg)
+        }
+        try:
+            update_config(values)
+        except (OSError, ValueError) as exc:
+            logger.exception("Settings not saved: config.json could not be read")
+            messagebox.showerror(
+                "ContextPulse",
+                f"Settings were not saved: {exc}\n\nFix or remove config.json and try again.",
+            )
+            return
         logger.info("Settings saved")
 
-        changed = [k for k in _RESTART_KEYS if new_cfg[k] != startup_values[k]]
+        changed = [k for k in _RESTART_KEYS if values[k] != startup_values[k]]
         if changed:
             messagebox.showinfo(
                 "ContextPulse",

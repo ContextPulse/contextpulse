@@ -22,7 +22,6 @@ logged and waits for the next interval; it never retries every minute.
 
 from __future__ import annotations
 
-import json
 import logging
 import subprocess
 import sys
@@ -147,20 +146,9 @@ def set_hours(value: int) -> bool:
     """
     from contextpulse_core import config as cfg
 
-    def on_disk() -> dict:
-        try:
-            raw = json.loads(cfg.CONFIG_FILE.read_text(encoding="utf-8"))
-        except FileNotFoundError:
-            return {}
-        if not isinstance(raw, dict):
-            raise ValueError(f"{cfg.CONFIG_FILE} is not a JSON object; left untouched")
-        return raw
-
-    current = on_disk()
-    current[CONFIG_KEY] = int(value)
-    cfg.save_config(current)
+    cfg.update_config({CONFIG_KEY: int(value)})
     try:
-        return int(on_disk().get(CONFIG_KEY, 0)) == int(value)
+        return int(cfg.read_config_file().get(CONFIG_KEY, 0)) == int(value)
     except (OSError, ValueError):
         return False
 

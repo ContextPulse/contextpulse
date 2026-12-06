@@ -477,6 +477,36 @@ def load_config() -> dict:
     return config
 
 
+def read_config_file() -> dict:
+    """Return config.json exactly as written: no defaults, no env overrides.
+
+    A missing file is an empty dict. A file that is not a JSON object raises
+    ValueError (json.JSONDecodeError is one), so a writer never replaces a
+    file it could not read with a partial copy.
+    """
+    try:
+        raw = json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{CONFIG_FILE} is not a JSON object; left untouched")
+    return raw
+
+
+def update_config(changes: dict) -> None:
+    """Write only ``changes``, on top of the file as it is NOW.
+
+    Every writer that owns a subset of keys (the Settings dialog, the tray's
+    fact-schedule toggle) goes through here. Writing back a whole
+    load_config() snapshot instead undoes any change another writer made since
+    the snapshot was taken, and copies env-var and blocklist-file values into
+    the file.
+    """
+    current = read_config_file()
+    current.update(changes)
+    save_config(current)
+
+
 def save_config(data: dict) -> None:
     """Write config dict to disk. Only saves keys that differ from defaults.
 
