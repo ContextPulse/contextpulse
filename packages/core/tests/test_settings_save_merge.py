@@ -70,16 +70,32 @@ def config_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "config.json"
     monkeypatch.setattr(cfg, "CONFIG_FILE", path)
     monkeypatch.setattr(cfg, "APPDATA_DIR", tmp_path)
-    # conftest binds tk widget names to the MagicMock CLASS, so
-    # tk.Canvas(dlg) specs a Mock on a Mock and raises InvalidSpecError.
-    # Plain factories returning a fresh MagicMock build the dialog instead.
+    # Replace the module REFERENCES settings holds, with fresh fakes per test.
+    # Never setattr on the shared tkinter mock from conftest: since pytest
+    # 9.2.0, monkeypatch's undo deletes an attribute that was not in the
+    # target's own __dict__, and deleting from a MagicMock marks the name
+    # deleted for every later test (reproduced: 9.0.2 passes, 9.2.0 raises
+    # "has no attribute 'Button'" in the next test). And conftest binds widget
+    # names to the MagicMock CLASS, so tk.Canvas(dlg) would spec a Mock on a
+    # Mock; plain factories returning a fresh MagicMock build the dialog.
+    fake_tk = MagicMock()
     for name in ("Tk", "Toplevel", "Frame", "Label", "Button", "Entry", "Text",
-                 "Scale", "OptionMenu", "Canvas", "Scrollbar"):
-        monkeypatch.setattr(settings.tk, name, lambda *a, **k: MagicMock())
+                 "Scale", "OptionMenu", "Canvas", "Scrollbar", "Spinbox"):
+        setattr(fake_tk, name, lambda *a, **k: MagicMock())
     for name in ("StringVar", "IntVar", "BooleanVar"):
-        monkeypatch.setattr(settings.tk, name, _Var)
+        setattr(fake_tk, name, _Var)
+    fake_ttk = MagicMock()
+    fake_ttk.Button = _RecordingButton
     _RecordingButton.instances = []
-    monkeypatch.setattr(settings.ttk, "Button", _RecordingButton)
+    monkeypatch.setattr(settings, "tk", fake_tk)
+    monkeypatch.setattr(settings, "ttk", fake_ttk)
+    monkeypatch.setattr(settings, "messagebox", MagicMock())
+    # The dialog also builds a theme, reads the MCP token and the clipboard
+    # lock; none of that is under test, and the token read must not touch the
+    # real per-user token file.
+    monkeypatch.setattr(settings, "gui_theme", MagicMock())
+    monkeypatch.setattr(settings, "mcp_auth", MagicMock())
+    monkeypatch.setattr(settings, "clipboard_lock", MagicMock())
     cfg.clear_config_cache()
     yield path
     cfg.clear_config_cache()
