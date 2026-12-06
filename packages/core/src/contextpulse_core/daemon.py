@@ -617,6 +617,7 @@ class ContextPulseDaemon:
     def _stop_modules(self) -> None:
         """Stop all modules gracefully."""
         self.stop_event.set()
+        self._stop_fact_schedule()
 
         if self._sight_app:
             self._sight_app.stop_event.set()
@@ -639,6 +640,19 @@ class ContextPulseDaemon:
 
         self._event_bus.close()
         logger.info("All modules stopped")
+
+    def _stop_fact_schedule(self) -> None:
+        """Give a pass in flight time to be killed before this process exits.
+
+        stop_event is already set; run_pass sees it within a second and kills
+        the pass's process tree. The thread is a daemon thread, so without this
+        join the process could exit first and leave the pass running.
+        """
+        thread = getattr(self, "_fact_schedule_thread", None)
+        if thread is not None and thread.is_alive():
+            thread.join(timeout=10)
+            if thread.is_alive():
+                logger.warning("Fact schedule thread still running after 10 s at shutdown")
 
     # ── Watchdog ──────────────────────────────────────────────────
 

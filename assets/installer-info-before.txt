@@ -52,8 +52,10 @@ that matches a secret pattern.
     spoken instruction while you hold Ctrl+Alt+Shift+Space.
   - The vocabulary learner sends recent transcripts, redacted, only
     when an API key is set.
-  - The fact consolidator sends recent captured text, redacted, only
-    when it is run or scheduled; the daemon never starts it.
+  - The fact consolidator sends recent captured text, redacted. It is
+    off by default and runs only when you run it or turn on its
+    schedule (tray icon > Distil facts every 6 h); then the daemon
+    starts its passes on that schedule.
 
 Voice dictation and voice edit are free and labelled beta.
 Dictation itself is transcribed on this PC.

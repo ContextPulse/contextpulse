@@ -79,3 +79,15 @@ def test_installer_still_launches_the_app_without_the_finished_page() -> None:
     flags = re.search(r"Flags:\s*([^;]+)", _launch_entry()).group(1).split()
     assert "postinstall" not in flags
     assert {"nowait", "skipifsilent", "runasoriginaluser"} <= set(flags)
+
+
+def test_consent_page_does_not_say_the_daemon_never_starts_the_consolidator() -> None:
+    """0.1.5 added a schedule the daemon runs, so 'the daemon never starts it' became false.
+
+    Found by the 0.1.5 release review (pass 1, I1): this page is shown before install and
+    is not a claims-ledger surface, so the claims gate could not see it.
+    """
+    page = (ISS.parent / "assets" / "installer-info-before.txt").read_text(encoding="utf-8")
+    flat = " ".join(page.split()).lower()
+    assert "never starts it" not in flat
+    assert "off by default and runs only when you run it or turn on its schedule" in flat

@@ -70,23 +70,65 @@ def consolidator_command(
     return [str(first), "-m", CONSOLIDATOR_MODULE, "--hours", f"{hours:g}"]
 
 
-def run_pass(cmd: list[str]) -> int:
-    """Run one pass with no console window; log the tail of stderr on failure."""
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
-    proc = subprocess.run(
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill a pass and everything it started (the consolidator runs ``claude``)."""
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+            capture_output=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            check=False,
+        )
+    else:
+        import os
+        import signal
+
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass  # already gone, or not our group: proc.kill() below still applies
+    proc.kill()
+
+
+def run_pass(cmd: list[str], stop: threading.Event | None = None) -> int:
+    """Run one pass with no console window; log the tail of stderr on failure.
+
+    The pass ends early, with its whole process tree killed, when ``stop`` is
+    set (the daemon is quitting) or after RUN_TIMEOUT_S. Without this a pass
+    started just before Quit kept sending screen text after the tray was gone.
+    """
+    windows = sys.platform == "win32"
+    proc = subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=RUN_TIMEOUT_S,
-        creationflags=flags,
-        check=False,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if windows else 0,
+        start_new_session=not windows,
     )
+    deadline = time.monotonic() + RUN_TIMEOUT_S
+    while True:
+        try:
+            _, stderr = proc.communicate(timeout=1)
+            break
+        except subprocess.TimeoutExpired:
+            stopping = stop is not None and stop.is_set()
+            if stopping or time.monotonic() >= deadline:
+                logger.warning(
+                    "Fact consolidator pass %s; killing it and its children",
+                    "stopped because ContextPulse is quitting"
+                    if stopping
+                    else f"timed out after {RUN_TIMEOUT_S}s",
+                )
+                _kill_tree(proc)
+                _, stderr = proc.communicate()
+                break
     if proc.returncode != 0:
         logger.warning(
-            "Fact consolidator pass exited %d: %s", proc.returncode, (proc.stderr or "").strip()[-400:]
+            "Fact consolidator pass exited %d: %s", proc.returncode, (stderr or "").strip()[-400:]
         )
     return proc.returncode
 
@@ -129,11 +171,12 @@ class FactSchedule:
     def __init__(
         self,
         get_hours: Callable[[], float] = current_hours,
-        run: Callable[[list[str]], int] = run_pass,
+        run: Callable[[list[str]], int] | None = None,
         clock: Callable[[], float] = time.time,
     ) -> None:
         self._get_hours = get_hours
-        self._run = run
+        self._stop = threading.Event()  # replaced by the daemon's in start()
+        self._run = run or self._run_with_stop
         self._clock = clock
         self._enabled_at: float | None = None
         self._last_run_at: float | None = None
@@ -163,7 +206,12 @@ class FactSchedule:
             logger.info("Fact consolidator pass finished")
         return True
 
+    def _run_with_stop(self, cmd: list[str]) -> int:
+        return run_pass(cmd, self._stop)
+
     def start(self, stop: threading.Event) -> threading.Thread:
+        self._stop = stop
+
         def loop() -> None:
             while not stop.wait(CHECK_EVERY_S):
                 try:

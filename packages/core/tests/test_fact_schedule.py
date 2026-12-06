@@ -266,3 +266,120 @@ def test_daemon_starts_the_schedule_with_its_stop_event() -> None:
 
     src = inspect.getsource(d.ContextPulseDaemon)
     assert "FactSchedule().start(self.stop_event)" in src
+
+
+# -- a pass must not outlive the daemon (0.1.5 review pass 1, finding I2) ---------
+
+_TREE_SCRIPT = """
+import subprocess, sys, time
+from pathlib import Path
+grand = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+Path(sys.argv[1]).write_text(str(grand.pid))
+time.sleep(120)
+"""
+
+
+def _alive(pid: int) -> bool:
+    import psutil
+
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
+def _run_tree_in_thread(tmp_path: Path, stop: threading.Event) -> tuple[threading.Thread, list, Path]:
+    script = tmp_path / "tree.py"
+    script.write_text(_TREE_SCRIPT, encoding="utf-8")
+    pid_file = tmp_path / "grandchild.pid"
+    result: list = []
+    t = threading.Thread(
+        target=lambda: result.append(fs.run_pass([sys.executable, str(script), str(pid_file)], stop)),
+        daemon=True,
+    )
+    t.start()
+    for _ in range(200):
+        if pid_file.exists() and pid_file.read_text():
+            break
+        threading.Event().wait(0.05)
+    assert pid_file.exists(), "the child never started its grandchild"
+    return t, result, pid_file
+
+
+def test_run_pass_kills_the_whole_tree_when_the_daemon_stops(tmp_path: Path) -> None:
+    stop = threading.Event()
+    t, result, pid_file = _run_tree_in_thread(tmp_path, stop)
+    grand = int(pid_file.read_text())
+    assert _alive(grand)
+    stop.set()
+    t.join(15)
+    assert not t.is_alive(), "run_pass did not return after the stop event"
+    assert result and result[0] != 0
+    for _ in range(50):
+        if not _alive(grand):
+            break
+        threading.Event().wait(0.1)
+    assert not _alive(grand), "the consolidator's own child (claude) outlived the stop"
+
+
+def test_run_pass_kills_the_whole_tree_on_timeout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fs, "RUN_TIMEOUT_S", 2)
+    t, result, pid_file = _run_tree_in_thread(tmp_path, threading.Event())
+    grand = int(pid_file.read_text())
+    t.join(20)
+    assert not t.is_alive(), "run_pass ignored its timeout"
+    assert result and result[0] != 0
+    for _ in range(50):
+        if not _alive(grand):
+            break
+        threading.Event().wait(0.1)
+    assert not _alive(grand), "a timed-out pass left its child running"
+
+
+def test_run_pass_returns_the_exit_code_and_logs_stderr(caplog: pytest.LogCaptureFixture) -> None:
+    cmd = [sys.executable, "-c", "import sys; sys.stderr.write('boom-tail'); sys.exit(3)"]
+    with caplog.at_level("WARNING"):
+        assert fs.run_pass(cmd, threading.Event()) == 3
+    assert "boom-tail" in caplog.text
+    assert fs.run_pass([sys.executable, "-c", "pass"], threading.Event()) == 0
+
+
+def test_default_runner_gets_the_daemons_stop_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list = []
+    monkeypatch.setattr(fs, "run_pass", lambda cmd, stop=None: seen.append(stop) or 0)
+    now = [1000.0]
+    s = fs.FactSchedule(get_hours=lambda: 6, clock=lambda: now[0])
+    stop = threading.Event()
+    s.start(stop).join(0)
+    stop.set()
+    s.tick()
+    now[0] += fs.FIRST_DELAY_S
+    assert s.tick() is True
+    assert seen == [stop]
+
+
+def test_daemon_stop_waits_for_the_schedule_thread() -> None:
+    from contextpulse_core import daemon as d
+
+    daemon = object.__new__(d.ContextPulseDaemon)
+    daemon.stop_event = threading.Event()
+    finished = threading.Event()
+
+    def pass_in_flight() -> None:
+        daemon.stop_event.wait(5)
+        threading.Event().wait(0.3)  # the tree kill takes a moment
+        finished.set()
+
+    daemon._fact_schedule_thread = threading.Thread(target=pass_in_flight, daemon=True)
+    daemon._fact_schedule_thread.start()
+    daemon.stop_event.set()
+    daemon._stop_fact_schedule()
+    assert finished.is_set(), "stop returned while the pass was still being killed"
+
+
+def test_stop_modules_stops_the_fact_schedule() -> None:
+    import inspect
+
+    from contextpulse_core import daemon as d
+
+    assert "self._stop_fact_schedule()" in inspect.getsource(d.ContextPulseDaemon._stop_modules)
