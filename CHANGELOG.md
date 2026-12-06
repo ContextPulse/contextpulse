@@ -38,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The vocabulary learners (the analyzer, the session learner, the cross-modal
   miner and touch's correction bridge) no longer write learned entries the
   vocabulary loader would ignore, such as one-character keys.
+- The fact consolidator's prompt now redacts each event's app name, as the
+  README and SECURITY.md already said it did. Before this, the app name went
+  to the Claude CLI as captured.
 
 ### Known limitations of the fact schedule
 
@@ -45,7 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   with the `opus` model, and counts against your plan's usage like any other
   Claude Code request. Each pass sends fixed instructions plus the most recent
   1,500 captured events at most from its window: each event's text, redacted
-  and cut to 600 characters, with its app name and its redacted window title.
+  and cut to 600 characters, with its app name and window title, both
+  redacted.
   Captured text means all the text ContextPulse records: text read from your
   screen, text you type, your dictation and your clipboard.
 - A pass runs every N hours, where N is `facts_schedule_hours`; the tray item
@@ -55,14 +59,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A pass needs the Claude Code CLI (`claude`) installed and signed in on this
   machine. ContextPulse looks for it on its PATH, as `claude.exe` (the native
   installer) or `claude.cmd` (the npm install). When a pass fails, it distils
-  no facts, a tray notice says why (by name when the CLI is not found;
-  otherwise its exit code, with details in the log), and the tray status
-  shows `facts=ERR` until a later pass succeeds.
+  no facts and a tray notice says so. The notice names the CLI when it is not
+  found, says the pass could not start when it could not be started at all,
+  and otherwise gives the pass's exit code; the log has the details. The
+  status line in the tray menu shows `facts=ERR` until a later pass succeeds,
+  ContextPulse restarts, or the schedule reads that it has been turned off
+  (see the next item for when it reads).
 - A failed pass is not retried on its own. The next scheduled pass starts N
   hours after the failed one and covers only the hours since it started, so
-  the failed pass's window is skipped. Restarting ContextPulse, or turning the
-  schedule off and on, runs a pass 5 to 7 minutes later over the previous N
-  hours, which can cover that window again.
+  the failed pass's window is skipped. Restarting ContextPulse runs a pass 5
+  to 7 minutes later over the previous N hours, which can cover that window
+  again. Turning the schedule off and back on does the same only if the
+  schedule reads the setting while it is off: it reads it once a minute, and
+  not while a pass is running.
 - The first pass after you turn the schedule on covers the previous N hours
   of capture (N = `facts_schedule_hours`), including capture from before you
   turned it on.
