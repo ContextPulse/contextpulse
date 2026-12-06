@@ -27,13 +27,12 @@ import argparse
 import json
 import logging
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 
-from contextpulse_voice.llm_backend import find_claude, locked_cli_flags
+from contextpulse_voice.llm_backend import find_claude, locked_cli_flags, run_bounded
 
 from contextpulse_core import probe, transcripts
 
@@ -253,11 +252,12 @@ def call_claude(
     cmd = build_cli_command(model)  # raises ClaudeCLINotFound before any timing
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="cp-probe-", ignore_cleanup_errors=True) as empty:
-        proc = subprocess.run(
+        # run_bounded, not subprocess.run: on timeout subprocess.run kills only
+        # claude.cmd's cmd.exe and then waits, unbounded, for node to close the
+        # pipes (cp-consolidator-npm-timeout-hang). run_bounded kills the tree.
+        proc = run_bounded(
             cmd,
-            input=prompt,
-            capture_output=True,
-            text=True,
+            input_text=prompt,
             encoding="utf-8",
             errors="replace",
             timeout=timeout,

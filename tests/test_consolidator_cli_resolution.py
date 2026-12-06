@@ -146,6 +146,58 @@ def test_a_pass_runs_through_npms_real_shim_and_node(
     assert argv[argv.index("--model") + 1] == consolidator.CONSOLIDATOR_MODEL
 
 
+# Stands in for a CLI that never answers: records its pid, then holds stdout open.
+_HANGING_CLI_JS = r"""
+const fs = require("fs");
+const path = require("path");
+fs.writeFileSync(path.join(__dirname, "pid.txt"), String(process.pid));
+setInterval(() => {}, 1000);
+"""
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the .cmd shim exists only on Windows")
+def test_a_hung_cli_behind_npms_shim_is_killed_at_the_timeout(
+    consolidator, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """cp-consolidator-npm-timeout-hang (Vera, 0.1.5 addendum 2).
+
+    subprocess.run's timeout killed only claude.cmd's cmd.exe, then waited with
+    no bound for node, which still held the pipes, to close them. The call must
+    end near its timeout, raise TimeoutExpired, and leave no node behind.
+    """
+    import shutil
+    import subprocess
+    import time
+
+    import psutil
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    bindir = tmp_path / "npm"
+    pkg = bindir / "node_modules" / "fake-claude"
+    pkg.mkdir(parents=True)
+    (pkg / "cli.js").write_text(_HANGING_CLI_JS, encoding="utf-8")
+    (bindir / "claude.cmd").write_text(_NPM_SHIM, encoding="ascii")
+    monkeypatch.setenv("PATH", f"{bindir};{Path(node).parent};{_system32()}")
+    monkeypatch.setenv("PATHEXT", ".COM;.EXE;.BAT;.CMD")
+
+    start = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        consolidator.call_claude("prompt", timeout=3)
+    took = time.monotonic() - start
+
+    assert took < 15, f"call_claude took {took:.1f}s for a 3 s timeout"
+    node_pid = int((pkg / "pid.txt").read_text(encoding="ascii"))
+    deadline = time.monotonic() + 5
+    while psutil.pid_exists(node_pid) and time.monotonic() < deadline:
+        time.sleep(0.2)
+    alive = psutil.pid_exists(node_pid)
+    if alive:  # do not leave a stray node on the test machine
+        psutil.Process(node_pid).kill()
+    assert not alive, "the hung CLI's node process survived the timeout"
+
+
 def test_a_missing_cli_raises_its_own_error_naming_the_fix(
     consolidator, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

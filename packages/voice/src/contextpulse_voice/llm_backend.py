@@ -92,6 +92,7 @@ def run_bounded(
     stdin: int | None = subprocess.DEVNULL,
     encoding: str = "utf-8",
     errors: str = "replace",
+    input_text: str | None = None,
     **_ignored: object,
 ) -> subprocess.CompletedProcess:
     """``subprocess.run(capture_output=True, text=True)`` whose timeout actually holds.
@@ -101,8 +102,20 @@ def run_bounded(
     them keeps that wait going (measured: a 1 s timeout returned after 25 s).
     Output goes to temporary files instead of pipes, so nothing waits on EOF,
     and on timeout the whole process tree is killed. Raises TimeoutExpired.
+
+    ``input_text``, when given, is written to a temporary file that becomes the
+    child's stdin (encoded with ``encoding``), so a large prompt needs no pipe
+    and no writer thread either. It overrides ``stdin``.
     """
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+    with (
+        tempfile.TemporaryFile() as out,
+        tempfile.TemporaryFile() as err,
+        tempfile.TemporaryFile() as inp,
+    ):
+        if input_text is not None:
+            inp.write(input_text.encode(encoding, errors))
+            inp.seek(0)
+            stdin = inp.fileno()
         extra: dict[str, object] = {}
         if sys.platform != "win32":
             extra["start_new_session"] = True  # own process group, for killpg

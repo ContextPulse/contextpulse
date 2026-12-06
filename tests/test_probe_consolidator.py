@@ -675,7 +675,7 @@ class TestModelIsPinned:
     """
 
     def test_call_claude_passes_the_pinned_model(self, consolidator):
-        with patch.object(consolidator.subprocess, "run", return_value=_FakeCompleted()) as run:
+        with patch.object(consolidator, "run_bounded", return_value=_FakeCompleted()) as run:
             consolidator.call_claude("prompt")
 
         argv = run.call_args.args[0]
@@ -684,7 +684,7 @@ class TestModelIsPinned:
         assert argv[argv.index("--model") + 1] == consolidator.CONSOLIDATOR_MODEL
 
     def test_call_claude_honours_an_explicit_model(self, consolidator):
-        with patch.object(consolidator.subprocess, "run", return_value=_FakeCompleted()) as run:
+        with patch.object(consolidator, "run_bounded", return_value=_FakeCompleted()) as run:
             consolidator.call_claude("prompt", model="sonnet")
 
         argv = run.call_args.args[0]
@@ -731,7 +731,7 @@ def _envelope(result: str = "[]", **extra) -> str:
 
 
 class _RecordingRun:
-    """Stand-in for subprocess.run that records what the child would have seen."""
+    """Stand-in for run_bounded that records what the child would have seen."""
 
     def __init__(self, stdout: str | None = None, returncode: int = 0):
         self.stdout = _envelope() if stdout is None else stdout
@@ -768,7 +768,7 @@ class TestDistillerIsLockedDown:
 
     def _argv_and_call(self, consolidator, monkeypatch, run=None):
         run = run or _RecordingRun()
-        monkeypatch.setattr(consolidator.subprocess, "run", run)
+        monkeypatch.setattr(consolidator, "run_bounded", run)
         consolidator.call_claude("PROMPT BODY")
         return run.calls[0]["cmd"], run.calls[0]
 
@@ -814,7 +814,7 @@ class TestDistillerIsLockedDown:
 
     def test_prompt_still_travels_on_stdin_not_argv(self, consolidator, monkeypatch):
         argv, call = self._argv_and_call(consolidator, monkeypatch)
-        assert call["input"] == "PROMPT BODY"
+        assert call["input_text"] == "PROMPT BODY"
         assert "PROMPT BODY" not in argv
 
     def test_opus_pin_survives(self, consolidator, monkeypatch):
@@ -823,7 +823,7 @@ class TestDistillerIsLockedDown:
 
     def test_returns_the_result_text_from_the_envelope(self, consolidator, monkeypatch):
         run = _RecordingRun(stdout=_envelope('[{"entity": "x", "fact": "y"}]'))
-        monkeypatch.setattr(consolidator.subprocess, "run", run)
+        monkeypatch.setattr(consolidator, "run_bounded", run)
         text, _ = consolidator.call_claude("p")
         assert text == '[{"entity": "x", "fact": "y"}]'
 
@@ -833,19 +833,19 @@ class TestDistillerIsLockedDown:
         ids=["not-json", "not-an-object", "is-error"],
     )
     def test_a_bad_envelope_raises(self, consolidator, monkeypatch, stdout):
-        monkeypatch.setattr(consolidator.subprocess, "run", _RecordingRun(stdout=stdout))
+        monkeypatch.setattr(consolidator, "run_bounded", _RecordingRun(stdout=stdout))
         with pytest.raises(RuntimeError):
             consolidator.call_claude("p")
 
     def test_usage_is_logged(self, consolidator, monkeypatch, caplog):
-        monkeypatch.setattr(consolidator.subprocess, "run", _RecordingRun())
+        monkeypatch.setattr(consolidator, "run_bounded", _RecordingRun())
         with caplog.at_level("INFO"):
             consolidator.call_claude("p")
         assert "cache_write=768" in caplog.text
 
     def test_a_denied_tool_attempt_is_logged_loudly(self, consolidator, monkeypatch, caplog):
         stdout = _envelope("[]", permission_denials=[{"tool_name": "Bash"}], num_turns=2)
-        monkeypatch.setattr(consolidator.subprocess, "run", _RecordingRun(stdout=stdout))
+        monkeypatch.setattr(consolidator, "run_bounded", _RecordingRun(stdout=stdout))
         with caplog.at_level("WARNING"):
             consolidator.call_claude("p")
         assert "Bash" in caplog.text
@@ -972,7 +972,7 @@ class TestFastEmptyWithFullReceiptIsAQuietWindow:
 
 class TestCallClaudeReportsUsage:
     def test_usage_out_is_filled_from_the_envelope(self, consolidator, monkeypatch):
-        monkeypatch.setattr(consolidator.subprocess, "run", _RecordingRun())
+        monkeypatch.setattr(consolidator, "run_bounded", _RecordingRun())
         usage: dict = {}
         consolidator.call_claude("p", usage_out=usage)
         assert usage["cache_creation_input_tokens"] == 768
@@ -980,7 +980,7 @@ class TestCallClaudeReportsUsage:
         assert consolidator.prompt_tokens_received(usage) == 770
 
     def test_no_usage_in_envelope_leaves_none(self, consolidator, monkeypatch):
-        monkeypatch.setattr(consolidator.subprocess, "run", _RecordingRun(stdout=_envelope(usage=None)))
+        monkeypatch.setattr(consolidator, "run_bounded", _RecordingRun(stdout=_envelope(usage=None)))
         usage: dict = {}
         consolidator.call_claude("p", usage_out=usage)
         assert consolidator.prompt_tokens_received(usage) is None
