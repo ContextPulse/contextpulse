@@ -60,6 +60,36 @@ def test_set_hours_writes_only_that_key_and_reads_back(tmp_path: Path, monkeypat
     cfg.clear_config_cache()
 
 
+@pytest.mark.parametrize("save_clears_cache", [True, False], ids=["tray-save", "other-writer"])
+def test_off_and_on_are_seen_on_every_read_without_a_cache_clear(
+    isolated_config: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, save_clears_cache: bool
+) -> None:
+    """The tray's off switch reaches the schedule on the very next read.
+
+    Reviewers of 0.1.5 asked whether the parsed-config cache could hand the
+    schedule thread a stale "on" after the tray wrote "off". The cache key is
+    the file's path AND bytes (config._read_json_layer), so any write is a new
+    key. The "other-writer" case disables the cache clear that save_config
+    does, which is what a write from another process looks like: only the
+    content key can make the change visible. Five off/on cycles, no clear.
+    """
+    _appdata, config_file = isolated_config
+    config_file.parent.mkdir(parents=True, exist_ok=True)
+    config_file.write_text(json.dumps({"clipboard_enabled": False}), encoding="utf-8")
+    if not save_clears_cache:
+        monkeypatch.setattr(cfg, "clear_config_cache", lambda: None)
+    schedule = fs.FactSchedule()  # the daemon's own reader: get_hours=current_hours
+
+    assert schedule._get_hours() == 0  # parse once, so the cache is warm
+    seen = []
+    for _ in range(5):
+        assert fs.set_hours(6) is True
+        seen.append(schedule._get_hours())
+        assert fs.set_hours(0) is True
+        seen.append(schedule._get_hours())
+    assert seen == [6.0, 0.0] * 5
+
+
 # -- when a pass is due --------------------------------------------------------
 
 
