@@ -39,6 +39,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   miner and touch's correction bridge) no longer write learned entries the
   vocabulary loader would ignore, such as one-character keys.
 
+### Known limitations of the fact schedule
+
+- A pass needs the Claude CLI (`claude`) installed and signed in on this
+  machine. Without it a pass distils no facts, and the next pass still waits
+  the full interval.
+- The first pass after you turn the schedule on covers the previous N hours
+  of capture (N = `facts_schedule_hours`), including capture from before you
+  turned it on.
+- Turning the schedule off stops new passes. A pass already running when you
+  turn it off runs to the end.
+- If `CONTEXTPULSE_FACTS_SCHEDULE_HOURS` is set in the environment, it wins
+  over the tray: the tray item writes your choice to `config.json`, but the
+  environment value stays in force until you remove it.
+
 ## [0.1.4] - 2026-11-29
 
 ### Added
