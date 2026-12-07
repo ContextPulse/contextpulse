@@ -67,6 +67,12 @@ WizardSizePercent=120,150
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
+[Messages]
+; The Tasks page is the last before installing and its button reads Install
+; (CurPageChanged), so the default "then click Next." would name a button that
+; is not there.
+SelectTasksLabel2=Select the additional tasks you would like Setup to perform while installing [name], then click Install.
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 Name: "autostart"; Description: "Start ContextPulse when Windows starts"; GroupDescription: "Startup:"
@@ -140,7 +146,10 @@ begin
   Disclosure.Left := WizardForm.TasksList.Left;
   Disclosure.Width := WizardForm.TasksList.Width;
   Disclosure.Top := WizardForm.SelectTasksLabel.Top;
-  Disclosure.Height := (Bottom - Disclosure.Top) * 11 div 20;
+  // Two fifths for the text (it scrolls), three fifths for the choices, so all
+  // four tasks, the recall-tools opt-out last, show without scrolling (smoke
+  // screenshot 00-installer-first-page, run 47800998278, hid the fourth at 11/20).
+  Disclosure.Height := (Bottom - Disclosure.Top) * 2 div 5;
   Disclosure.ReadOnly := True;
   Disclosure.ScrollBars := ssVertical;
   Disclosure.WordWrap := True;

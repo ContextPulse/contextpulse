@@ -196,7 +196,8 @@ if ($wizAt -ge 0) {
     $pageText = [Smoke.Win]::ChildTextMsg($hw)
     Set-Content (Join-Path $OutDir "installer-first-page.txt") $pageText
     $hasDisclosure = $pageText -match "What ContextPulse records" -and $pageText -match "auto-context is on by default" -and $pageText -match "How to pause or stop it"
-    $hasInstall = $pageText -match "&?Install"
+    # The page's own instruction must name the button it has (Install, not Next).
+    $hasInstall = ($pageText -match "(?m)^&?Install\s*$") -and ($pageText -match "then click Install\.")
     Expect "installer.first_page_shows_disclosure" ($hasDisclosure -and $hasInstall) `
         ("disclosure text found: {0}; Install button found: {1} (full text in installer-first-page.txt)" -f $hasDisclosure, $hasInstall)
     $wizPid = [uint32]0
