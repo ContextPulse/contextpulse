@@ -69,6 +69,15 @@ public static string ChildText(IntPtr parent) {
   EnumChildWindows(parent, (h, l) => { var s = new System.Text.StringBuilder(8192); GetWindowText(h, s, 8192); if (s.Length > 0) sb.AppendLine(s.ToString()); return true; }, IntPtr.Zero);
   return sb.ToString();
 }
+// Like ChildText, but asks each control for its text with WM_GETTEXT. GetWindowText
+// returns only a caption for a window in another process, so an edit or memo
+// control (the installer's disclosure box) reads empty through ChildText.
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, System.Text.StringBuilder l, uint flags, uint ms, out IntPtr r);
+public static string ChildTextMsg(IntPtr parent) {
+  var sb = new System.Text.StringBuilder();
+  EnumChildWindows(parent, (h, l) => { var s = new System.Text.StringBuilder(32768); IntPtr r; SendMessageTimeout(h, 0x000D, (IntPtr)32768, s, 0x0002, 2000, out r); if (s.Length > 0) sb.AppendLine(s.ToString()); return true; }, IntPtr.Zero);
+  return sb.ToString();
+}
 [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int n);
 // pystray's hidden message window, class "<name><id>SystemTrayIcon"; it is
 // what owns the notification-area icon. Hidden, so Scan() never sees it.
@@ -171,6 +180,37 @@ if (Test-Path $issPath) {
     Check "setup.steps" "INFO" ("{0} steps: {1}" -f $setupSteps.Count, ($setupSteps -join " > "))
 } else {
     Check "setup.steps" "SKIP" "installer.iss not found at $issPath; steps not counted"
+}
+
+# ── 0c. The installer's first page, as a stranger sees it ──────────────────
+# Run the installer interactively, read its first page, then close it before
+# anything is installed. The disclosure must be on the same page as the choices
+# it explains (installer.iss InitializeWizard), because that page is now the
+# only one before the install starts.
+$wiz = Start-Process -FilePath $Installer -PassThru
+$wizAt = Wait-Until { (Find-Window "Setup - ContextPulse*") -ne [IntPtr]::Zero } 60
+if ($wizAt -ge 0) {
+    Start-Sleep -Seconds 2
+    Save-Screenshot "00-installer-first-page"
+    $hw = Find-Window "Setup - ContextPulse*"
+    $pageText = [Smoke.Win]::ChildTextMsg($hw)
+    Set-Content (Join-Path $OutDir "installer-first-page.txt") $pageText
+    $hasDisclosure = $pageText -match "What ContextPulse records" -and $pageText -match "auto-context is on by default" -and $pageText -match "How to pause or stop it"
+    $hasInstall = $pageText -match "&?Install"
+    Expect "installer.first_page_shows_disclosure" ($hasDisclosure -and $hasInstall) `
+        ("disclosure text found: {0}; Install button found: {1} (full text in installer-first-page.txt)" -f $hasDisclosure, $hasInstall)
+    $wizPid = [uint32]0
+    [void][Smoke.Win]::GetWindowThreadProcessId($hw, [ref]$wizPid)
+    # The wizard runs in a child (setup .tmp) of the downloaded exe; stop both.
+    foreach ($id in @($wizPid, $wiz.Id)) { if ($id) { Stop-Process -Id $id -Force -ErrorAction SilentlyContinue } }
+    $closed = Wait-Until { (Find-Window "Setup - ContextPulse*") -eq [IntPtr]::Zero } 15
+    Expect "installer.first_page_closed_without_install" ($closed -ge 0 -and -not (Test-Path $installDir)) `
+        ("wizard closed: {0}; install folder present: {1}" -f ($closed -ge 0), (Test-Path $installDir))
+} else {
+    [Smoke.Win]::Scan()
+    Check "installer.first_page_shows_disclosure" "FAIL" ("no window titled 'Setup - ContextPulse*' in 60s; visible: " + ([Smoke.Win]::Titles -join " | "))
+    Save-Screenshot "00-no-installer-window"
+    if (-not $wiz.HasExited) { Stop-Process -Id $wiz.Id -Force -ErrorAction SilentlyContinue }
 }
 
 # ── 1. Silent install (default tasks: auto-start on) ───────────────────────

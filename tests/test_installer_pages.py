@@ -6,8 +6,10 @@ Target fn-cooper-setup-steps counts clicks from running the installer to a
 first useful answer (scripts/install_smoke_test.ps1, Count-SetupSteps reads
 installer.iss). Select Destination and Ready to Install asked nothing a
 stranger needs: the install is per-user under %LOCALAPPDATA%, and the Ready
-page only repeated the choices. The Information page (what is captured) and
-the Tasks page (auto-context opt-out) carry consent and must stay.
+page only repeated the choices. The disclosure (what is captured, what leaves
+the PC) and the Tasks page (auto-context and recall-tool opt-outs) carry consent
+and must stay; since 2026-12-07 the disclosure sits on the Tasks page above the
+choices instead of on an Information page of its own, which cost one more Next.
 
 Inno Setup help, DisableReadyPage: "Setting this to yes does not
 automatically change the caption of the Next button on the new last
@@ -39,8 +41,34 @@ def test_installer_skips_the_ready_page() -> None:
     assert _directive("DisableReadyPage") == "yes"
 
 
-def test_installer_keeps_the_capture_disclosure_page() -> None:
-    assert _directive("InfoBeforeFile") == r"assets\installer-info-before.txt".lower()
+def test_installer_has_no_separate_information_page() -> None:
+    assert _directive("InfoBeforeFile") is None
+
+
+def _initialize_wizard() -> str:
+    m = re.search(r"(?is)procedure\s+InitializeWizard\s*\(\s*\)\s*;(.*?)\nend;", _text())
+    assert m, "installer.iss has no InitializeWizard procedure"
+    return m.group(1)
+
+
+def test_installer_carries_the_disclosure_without_installing_it() -> None:
+    files = re.search(r"(?ims)^\[Files\]\s*$(.*?)(?=^\[)", _text())
+    assert files, "installer.iss has no [Files] section"
+    lines = [ln for ln in files.group(1).splitlines() if "installer-info-before.txt" in ln]
+    assert len(lines) == 1, lines
+    assert "dontcopy" in re.search(r"Flags:\s*([^;]+)", lines[0]).group(1).split()
+
+
+def test_disclosure_is_shown_on_the_tasks_page_or_setup_stops() -> None:
+    """The consent text sits on the page where the choices are made, and an
+    unreadable file stops setup rather than showing an empty box."""
+    body = _initialize_wizard()
+    assert "ExtractTemporaryFile('installer-info-before.txt')" in body
+    assert "LoadStringFromFile" in body and "RaiseException" in body
+    assert "Parent := WizardForm.SelectTasksPage" in body
+    assert "ReadOnly := True" in body
+    # The choices stay below the text and keep the space down to the old bottom edge.
+    assert "WizardForm.TasksList.Top :=" in body and "WizardForm.TasksList.Height :=" in body
 
 
 def test_installer_keeps_the_auto_context_opt_out_task() -> None:

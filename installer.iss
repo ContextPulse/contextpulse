@@ -57,10 +57,12 @@ CloseApplications=no
 RestartApplications=no
 SetupIconFile=assets\contextpulse.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
-; Shown before install: what is captured, that dictation is beta, how to pause
-; or quit. Wording matches the first-run welcome dialog and the tray menu.
-; Skipped under /SILENT and /VERYSILENT, so scripted installs are unaffected.
-InfoBeforeFile=assets\installer-info-before.txt
+; The disclosure (what is captured, what leaves this PC, how to pause or quit) is
+; shown on the Tasks page above the choices it explains, not on a page of its own
+; (target fn-cooper-setup-steps: one Next fewer). See InitializeWizard below; the
+; text is assets\installer-info-before.txt, carried as a dontcopy file. A larger
+; wizard keeps both the text and the four choices readable.
+WizardSizePercent=120,150
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -83,6 +85,8 @@ Source: "dist\ContextPulse\*"; DestDir: "{app}"; Flags: ignoreversion recursesub
 Source: "LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "NOTICE"; DestDir: "{app}"; DestName: "NOTICE.txt"; Flags: ignoreversion
 Source: "THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
+; The install-time disclosure, read into the Tasks page; never installed.
+Source: "assets\installer-info-before.txt"; Flags: dontcopy
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -114,6 +118,36 @@ begin
   // The tray daemon and its MCP server child are both ContextPulse.exe.
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im {#MyAppExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
   Exec(ExpandConstant('{sys}\taskkill.exe'), '/f /im {#MyCliExeName}', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+procedure InitializeWizard();
+var
+  Disclosure: TNewMemo;
+  DisclosureText: AnsiString;
+  Bottom: Integer;
+begin
+  // Put the disclosure on the Tasks page, above the choices, so a stranger reads
+  // what is captured and what leaves the PC on the page where they consent to it.
+  // It used to be an Information page of its own, which cost one more Next.
+  // A missing file must fail the install loudly rather than show an empty box.
+  ExtractTemporaryFile('installer-info-before.txt');
+  if not LoadStringFromFile(ExpandConstant('{tmp}\installer-info-before.txt'), DisclosureText) then
+    RaiseException('installer-info-before.txt could not be read');
+  Bottom := WizardForm.TasksList.Top + WizardForm.TasksList.Height;
+  Disclosure := TNewMemo.Create(WizardForm);
+  Disclosure.Name := 'DisclosureMemo';
+  Disclosure.Parent := WizardForm.SelectTasksPage;
+  Disclosure.Left := WizardForm.TasksList.Left;
+  Disclosure.Width := WizardForm.TasksList.Width;
+  Disclosure.Top := WizardForm.SelectTasksLabel.Top;
+  Disclosure.Height := (Bottom - Disclosure.Top) * 11 div 20;
+  Disclosure.ReadOnly := True;
+  Disclosure.ScrollBars := ssVertical;
+  Disclosure.WordWrap := True;
+  Disclosure.Text := String(DisclosureText);
+  WizardForm.SelectTasksLabel.Top := Disclosure.Top + Disclosure.Height + ScaleY(8);
+  WizardForm.TasksList.Top := WizardForm.SelectTasksLabel.Top + WizardForm.SelectTasksLabel.Height + ScaleY(4);
+  WizardForm.TasksList.Height := Bottom - WizardForm.TasksList.Top;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);

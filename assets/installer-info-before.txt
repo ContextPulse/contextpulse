@@ -18,8 +18,8 @@ wherever that agent sends it.
 Claude Code auto-context is on by default
 
 If you use Claude Code, this installer adds a hook (auto-context) to it
-unless you untick "Tell Claude Code sessions what you are working on" on
-the next pages. With each prompt the hook adds a short block of what you
+unless you untick "Tell Claude Code sessions what you are working on"
+below. With each prompt the hook adds a short block of what you
 are working on: recent screen text, window titles, dictations, copies
 and distilled facts, redacted first. That block goes to Anthropic with
 your prompt, like text you type. To turn it off later, run
