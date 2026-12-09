@@ -6,6 +6,7 @@ Shows hotkey reference and quick-start info.
 Writes .first_run_complete marker to %APPDATA%/ContextPulse/.
 """
 
+import json
 import logging
 import os
 import tkinter as tk
@@ -54,6 +55,43 @@ def auto_context_notice(settings_path: Path | None = None) -> str:
             f"{cli} uninstall"
         )
     return f"Claude Code auto-context is off on this PC. To turn it on, run\n{cli} install"
+
+
+_MANUAL_MCP_LINE = (
+    "Your AI agent needs an access token: Settings -> MCP Access,\n"
+    "or run  contextpulse --setup claude-code"
+)
+
+
+def claude_code_mcp_notice(config_path: Path | None = None) -> str:
+    """Say whether Claude Code already has the recall tools, and what to do next.
+
+    The installer adds the ContextPulse server to ~/.claude.json by default, so
+    a new user must not be sent to fetch a token for a finished step. Claude Code
+    reads its MCP servers when a session starts, so a session opened before the
+    install does not see them: say to start a new one. Anything unreadable falls
+    back to the manual setup line, so a broken config never blocks the dialog.
+    """
+    path = config_path or (Path.home() / ".claude.json")
+    try:
+        from contextpulse_core import mcp_auth
+
+        data = json.loads(path.read_text(encoding="utf-8"))
+        servers = data.get("mcpServers") if isinstance(data, dict) else None
+        entry = servers.get(mcp_auth.SERVER_NAME) if isinstance(servers, dict) else None
+        ours = isinstance(entry, dict) and entry.get("url") == mcp_auth.endpoint_url()
+    except FileNotFoundError:
+        return _MANUAL_MCP_LINE
+    except Exception:  # noqa: BLE001 - a status line must never stop first run
+        logger.exception("Could not read %s for the welcome dialog", path)
+        return _MANUAL_MCP_LINE
+    if not ours:
+        return _MANUAL_MCP_LINE
+    return (
+        "Claude Code has the ContextPulse recall tools. Start a new Claude Code\n"
+        "session (one already open does not see them), then ask it what you\n"
+        "were working on."
+    )
 
 
 def network_notice() -> str:
@@ -133,11 +171,11 @@ def show_welcome_dialog() -> None:
     ).pack(pady=(0, 10))
 
     # MCP access — without this line a new user's agent just gets a 401 and
-    # no explanation, because the endpoint now requires a bearer token.
+    # no explanation, because the endpoint now requires a bearer token. When the
+    # installer already added the server, say to start a new session instead.
     gui_theme.make_label(
         frame,
-        "Your AI agent needs an access token: Settings -> MCP Access,\n"
-        "or run  contextpulse --setup claude-code",
+        claude_code_mcp_notice(),
         font=("Segoe UI", 9), fg=gui_theme.TEXT,
     ).pack(pady=(0, 8))
 
