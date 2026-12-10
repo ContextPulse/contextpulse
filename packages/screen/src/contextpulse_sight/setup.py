@@ -196,9 +196,14 @@ def _write_config_atomically(path: Path, payload: str) -> None:
 def _claude_code_is_running() -> bool:
     """Best-effort: is a `claude` process live right now?
 
-    Claude Code holds ~/.claude.json in memory and rewrites it from that copy,
-    so an edit made underneath a running session can be silently dropped on
-    its next flush. We cannot stop that; we can tell the user.
+    A session that is already open read its MCP servers when it started, so
+    it does not see an entry added now; the user needs a new session.
+
+    This used to warn that a running Claude Code rewrites ~/.claude.json from
+    memory and drops the entry. Measured 2026-12-10 against the 2026-12-08
+    build, that is not so: an entry written while 14 sessions were open
+    survived their next save, because Claude Code re-reads the file under a
+    lock before it writes (saveConfigWithLock).
     """
     try:
         import psutil
@@ -283,11 +288,9 @@ def setup_client(
             print(f"  Removed stale entry: {name}")
         if client_name == "claude-code" and _claude_code_is_running():
             print(
-                "  WARNING: Claude Code is running. It rewrites this file from memory,\n"
-                "  so this entry may be dropped on its next flush. Safer, from that\n"
-                "  session:\n"
-                "    claude mcp add --transport http -s user contextpulse "
-                f"{mcp_auth.endpoint_url()} -H \"Authorization: Bearer <token>\""
+                "  NOTE: Claude Code is running. A session that is already open does\n"
+                "  not see this entry. Start a new Claude Code session to use the\n"
+                "  ContextPulse recall tools."
             )
         wrote_any = True
 

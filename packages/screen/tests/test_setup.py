@@ -305,3 +305,23 @@ class TestPrintConfig:
         print_config("claude-code")
         assert capsys.readouterr().out.count("mcpServers") == 1
         assert not list(tmp_path.iterdir())
+
+
+class TestRunningClaudeCodeNote:
+    """2026-12-10: the old WARNING said a running Claude Code drops the entry.
+
+    Measured against the 2026-12-08 build it does not (cp-claude-json-clobber-probe);
+    what a user does need to know is that an open session will not see it.
+    """
+
+    def test_running_claude_code_gets_the_new_session_note(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(setup_mod, "_claude_code_is_running", lambda: True)
+        assert setup_client("claude-code", token=TOKEN, paths=[tmp_path / ".claude.json"]) is True
+        out = capsys.readouterr().out
+        assert "Start a new Claude Code session" in out
+        assert "dropped" not in out
+
+    def test_no_note_when_claude_code_is_not_running(self, tmp_path, monkeypatch, capsys):
+        monkeypatch.setattr(setup_mod, "_claude_code_is_running", lambda: False)
+        assert setup_client("claude-code", token=TOKEN, paths=[tmp_path / ".claude.json"]) is True
+        assert "Claude Code is running" not in capsys.readouterr().out
