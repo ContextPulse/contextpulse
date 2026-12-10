@@ -52,7 +52,11 @@ logger = logging.getLogger(__name__)
 # v4 (2026-11-17): window titles. Titles were never rewritten, so real keys in
 # them stayed raw (AWS_KEY 2, AWS_SECRET 2 on a live store). v4 rewrites
 # titles with every category except CREDENTIAL (redact.TITLE_SKIP_CATEGORIES).
-MIGRATION_NAME = "secret-redaction-v4"
+#
+# v5 (2026-12-10): ENCODED_SECRET. A token captured from its middle (wrapped
+# lines with no prefix in view) was stored raw; installs already marked v4
+# need one more sweep to rewrite those lines.
+MIGRATION_NAME = "secret-redaction-v5"
 
 _MIGRATIONS_DDL = """
 CREATE TABLE IF NOT EXISTS cp_migrations (

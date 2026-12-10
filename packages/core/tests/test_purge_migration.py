@@ -683,8 +683,8 @@ class TestTitlesAreSwept:
         assert control == 1, "index lost -- the assertion below is vacuous"
         assert hits == 0
 
-    def test_the_marker_is_v4(self):
-        assert purge.MIGRATION_NAME == "secret-redaction-v4"
+    def test_the_marker_is_v5(self):
+        assert purge.MIGRATION_NAME == "secret-redaction-v5"
 
 
 class TestCaptureRedactsTitles:

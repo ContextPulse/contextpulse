@@ -31,6 +31,8 @@ path, and the OCR behaviour gated on ``redact_ocr_text``, are unchanged.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import hashlib
 import math
 import re
@@ -310,6 +312,37 @@ def _is_card_number(matched: str) -> bool:
     return _has_card_iin(digits) and _luhn_checksum(digits) == 0
 
 
+# Base64 that decodes to TEXT. A token captured from its middle has no prefix to
+# anchor on: on 2026-12-09 Notepad wrapped a 1Password service-account token at
+# 56 characters, the "ops_ey" line was out of view, and activity.db stored 108
+# later lines raw (cp-purge-misses-midtoken-1password-capture). Those lines are
+# base64 of JSON, and decoded at the right alignment they were 95-100% printable
+# ASCII even with OCR's misreads. Base64 of random bytes decodes to about 37%
+# printable, and words, paths and identifiers are not valid base64 of text at
+# all, so a run is redacted only when its decoding is text.
+_ENCODED_MIN_PRINTABLE = 0.9
+_ENCODED_MIN_DECODED_BYTES = 12
+
+
+def _is_encoded_text(matched: str) -> bool:
+    body = matched.replace("-", "+").replace("_", "/").rstrip("=")
+    if "=" in body:
+        return False
+    for offset in range(4):
+        chunk = body[offset:]
+        chunk = chunk[: len(chunk) - len(chunk) % 4]
+        if len(chunk) * 3 // 4 < _ENCODED_MIN_DECODED_BYTES:
+            continue
+        try:
+            raw = base64.b64decode(chunk, validate=True)
+        except (binascii.Error, ValueError):
+            continue
+        printable = sum(32 <= b < 127 or b in (9, 10, 13) for b in raw)
+        if printable / len(raw) >= _ENCODED_MIN_PRINTABLE:
+            return True
+    return False
+
+
 # Patterns whose match is only a CANDIDATE: the validator decides. A rejected
 # candidate is left exactly as it was AND is not counted, so an audit's "rows
 # with secrets" figure never counts a digit run that was never a card.
@@ -321,6 +354,13 @@ _VALIDATED_PATTERNS: list[tuple[re.Pattern, str, Any]] = [
     # entirely. The 34/37 prefix is re-checked by the validator.
     (re.compile(r"(?<!\d)3[47]\d{2}[\s-]?\d{6}[\s-]?\d{5}(?!\d)"),
      "[REDACTED:CC]", _is_card_number),
+    # One base64-shaped run with a capital and a digit; _is_encoded_text decides.
+    # Runs after the main table, so a JWT or a whole ops_ey token keeps its own
+    # label, and each wrapped line is judged on its own.
+    (re.compile(
+        r"(?<![A-Za-z0-9+/=_-])(?=[A-Za-z0-9+/=_-]*[A-Z])(?=[A-Za-z0-9+/=_-]*[0-9])"
+        r"[A-Za-z0-9+/=_-]{24,}(?![A-Za-z0-9+/=_-])"
+    ), "[REDACTED:ENCODED_SECRET]", _is_encoded_text),
 ]
 
 
