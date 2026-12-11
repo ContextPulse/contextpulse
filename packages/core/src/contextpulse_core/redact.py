@@ -320,8 +320,37 @@ def _is_card_number(matched: str) -> bool:
 # ASCII even with OCR's misreads. Base64 of random bytes decodes to about 37%
 # printable, and words, paths and identifiers are not valid base64 of text at
 # all, so a run is redacted only when its decoding is text.
+#
+# OCR also glues wrapped lines into one run and drops or adds a character where
+# they meet, so the alignment changes partway through and no single alignment
+# decodes the whole run as text (measured 2026-12-11 on the production sweep:
+# 143 surviving runs of 32-176 characters, best whole-run ratio 0.5-0.8). So a
+# run also counts when any 24-byte stretch of its decoding, at any alignment, is
+# text: 32 characters of base64, the same width as the shortest run judged whole.
 _ENCODED_MIN_PRINTABLE = 0.9
 _ENCODED_MIN_DECODED_BYTES = 12
+_ENCODED_WINDOW_BYTES = 24
+
+
+def _is_text_byte(b: int) -> bool:
+    return 32 <= b < 127 or b in (9, 10, 13)
+
+
+def _has_text_window(raw: bytes) -> bool:
+    """True when some _ENCODED_WINDOW_BYTES-long stretch of raw is text."""
+    width = _ENCODED_WINDOW_BYTES
+    if len(raw) < width:
+        return False
+    need = _ENCODED_MIN_PRINTABLE * width
+    flags = [_is_text_byte(b) for b in raw]
+    count = sum(flags[:width])
+    if count >= need:
+        return True
+    for i in range(width, len(flags)):
+        count += flags[i] - flags[i - width]
+        if count >= need:
+            return True
+    return False
 
 
 def _is_encoded_text(matched: str) -> bool:
@@ -337,8 +366,8 @@ def _is_encoded_text(matched: str) -> bool:
             raw = base64.b64decode(chunk, validate=True)
         except (binascii.Error, ValueError):
             continue
-        printable = sum(32 <= b < 127 or b in (9, 10, 13) for b in raw)
-        if printable / len(raw) >= _ENCODED_MIN_PRINTABLE:
+        printable = sum(_is_text_byte(b) for b in raw)
+        if printable / len(raw) >= _ENCODED_MIN_PRINTABLE or _has_text_window(raw):
             return True
     return False
 

@@ -170,3 +170,42 @@ def test_startup_sweep_rewrites_a_stored_line_on_a_store_marked_v4(tmp_path):
 def test_redacting_twice_is_stable():
     once = redact_sensitive("\n".join(_lines(TOKEN)[3:]))
     assert redact_sensitive(once) == once
+
+
+def _glued(lines: list[str], seam: str) -> str:
+    """OCR joined wrapped lines into one run; at each seam it dropped or added a character."""
+    out = lines[0]
+    for line in lines[1:]:
+        out = out[:-1] + line if seam == "drop" else out + "x" + line
+    return out
+
+
+@pytest.mark.parametrize("seam", ["drop", "add"])
+def test_glued_lines_with_a_shifted_seam_are_redacted(seam):
+    """Measured 2026-12-11: 143 surviving runs of 32-176 characters, no whole-run alignment was text."""
+    run = _glued(_lines(TOKEN)[2:5], seam)
+    assert len(run) > 150
+    out, counts = redact_with_counts(f"*Untitled - Notepad\n{run}\nLn 1, Col 1")
+    assert counts.get("ENCODED_SECRET") == 1
+    assert _no_token_material_left(out, TOKEN), out[:200]
+
+
+@pytest.mark.parametrize(
+    "benign",
+    [
+        "".join(["ThisIsAVeryLongPascalCaseClassNameForTesting2026"] * 4),
+        "QmYwAPJzv5CZsnA625s3Xf2nemtYgPpHdWEz79ojWnPbdG" * 3,
+        "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789" * 4,
+    ],
+)
+def test_long_ordinary_runs_are_left_alone_by_the_window_rule(benign):
+    out, counts = redact_with_counts(f"see {benign} now")
+    assert "ENCODED_SECRET" not in counts, benign[:40]
+    assert benign in out
+
+
+def test_long_base64_of_random_bytes_is_left_alone_by_the_window_rule():
+    raw = bytes(random.Random(7).randrange(256) for _ in range(3000))
+    blob = base64.b64encode(raw).decode().rstrip("=")
+    _, counts = redact_with_counts(f"chunk {blob}")
+    assert "ENCODED_SECRET" not in counts
