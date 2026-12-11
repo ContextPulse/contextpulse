@@ -22,8 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wraps over several lines and the line with its prefix is out of view, OCR
   stored the later lines with nothing for a rule to recognise. A new rule,
   `ENCODED_SECRET`, redacts a run of 24 or more base64 characters (with a
-  capital and a digit) that decodes to readable text. Base64 of random bytes,
-  ordinary words, paths and git hashes are left alone. The startup sweep runs
+  capital and a digit) that decodes to readable text, or that holds a
+  32-character stretch that does (OCR often joins wrapped lines and drops or
+  adds a character where they meet). Pieces shorter than 24 characters can
+  still be missed. Base64 of random bytes, ordinary words, paths and git hashes
+  are left alone. The startup sweep runs
   once more (`secret-redaction-v5`) so lines already stored are rewritten.
 
 ## [0.1.5] - 2026-12-06
