@@ -25,8 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   capital and a digit) that decodes to readable text, or that holds a
   32-character stretch that does (OCR often joins wrapped lines and drops or
   adds a character where they meet). Pieces shorter than 24 characters, and
-  lines OCR misread in many places, can still be missed. Base64 of random
-  bytes, ordinary words, paths and git hashes are left alone. The startup
+  lines OCR misread in many places, can still be missed. Ordinary words,
+  paths and git hashes are left alone. Base64 of random bytes is left alone
+  too, except that a very long run can, rarely, hold a stretch that reads as
+  text and be redacted. The startup
   sweep runs once more (`secret-redaction-v5`) so lines already stored are
   rewritten.
 
