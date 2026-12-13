@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and pasting it by hand. The uninstaller removes that entry when it points at
   `127.0.0.1:8420`.
 
+### Changed
+
+- The Windows installer shows what ContextPulse records and what leaves this
+  PC on the Tasks page, above the choices it explains, instead of on a page of
+  its own, so there is one page fewer to click through. The installer window
+  is larger so the text and all four choices fit.
+
 ### Fixed
 
 - Part of a token captured from its middle is now redacted. When a long token
