@@ -133,6 +133,20 @@ def test_base64_of_random_bytes_is_left_alone():
     assert "ENCODED_SECRET" not in counts
 
 
+@pytest.mark.parametrize("seed", range(10))
+def test_middle_of_a_random_alphanumeric_token_is_not_caught(seed):
+    """Pins the limit CHANGELOG 0.1.6 states: a piece of a random-character
+    token (many API key bodies) seen without its prefix is stored as read.
+    If a rule ever starts catching these, this test fails and the CHANGELOG
+    sentence must change with it."""
+    rng = random.Random(seed)
+    alphabet = string.ascii_letters + string.digits
+    piece = "Q7" + "".join(rng.choice(alphabet) for _ in range(38))
+    out, counts = redact_with_counts(f"wrapped line {piece} end")
+    assert piece in out
+    assert "[REDACTED:" not in out, counts
+
+
 def test_startup_sweep_rewrites_a_stored_line_on_a_store_marked_v4(tmp_path):
     """Installs already swept by v4 hold these lines raw; the marker must move."""
     import sqlite3

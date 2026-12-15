@@ -25,14 +25,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Part of a token captured from its middle is now redacted. When a long token
-  wraps over several lines and the line with its prefix is out of view, OCR
-  stored the later lines with nothing for a rule to recognise. A new rule,
+- Part of a token whose body is encoded text (such as a 1Password
+  service-account token) captured from its middle is now redacted. When a long
+  token wraps over several lines and the line with its prefix is out of view,
+  OCR stored the later lines with nothing for a rule to recognise. A new rule,
   `ENCODED_SECRET`, redacts a run of 24 or more base64 characters (with a
   capital and a digit) that decodes to readable text, or that holds a
   32-character stretch that does (OCR often joins wrapped lines and drops or
-  adds a character where they meet). Pieces shorter than 24 characters, and
-  lines OCR misread in many places, can still be missed. Ordinary words,
+  adds a character where they meet). This rule does not catch a token made of
+  random letters and digits, which is what many API keys are: a piece of one
+  captured without its prefix is still stored as it was read. Pieces shorter
+  than 24 characters, and lines OCR misread in many places, can also still be
+  missed. Ordinary words,
   paths and git hashes are left alone. Base64 of random bytes is left alone
   too, except that a very long run can, rarely, hold a stretch that reads as
   text and be redacted. The startup
